@@ -37,7 +37,17 @@ const PORT = Number(process.env.PORT || 8788);
 const HOST = process.env.HOST || '0.0.0.0';
 const DEFAULT_EMAIL = process.env.EMAIL || 'owner@pinkmart.vn';
 const WITH_DEMO = process.env.PINKMART_DEMO === '1';
-const AUTO_SEED = process.env.PINKMART_NO_AUTOSEED !== '1';
+// Chế độ project (dữ liệu thật) KHÔNG BAO GIỜ tự khởi tạo để tránh ghi đè dữ liệu đã import.
+const AUTO_SEED = process.env.PINKMART_NO_AUTOSEED !== '1' && MODE !== 'project';
+const READ_ONLY = process.env.READ_ONLY === '1';
+
+// Các action chỉ đọc (được phép khi READ_ONLY=1)
+const READ_ONLY_ALLOWED = new Set([
+  'bootstrap','dashboard.stats','categories.list','products.list','products.get','suppliers.list','suppliers.get',
+  'customers.list','customers.get','purchases.list','purchases.get','sales.list','sales.get','sales.receipt',
+  'inventory.list','inventory.movements','invoices.list','invoices.get','reports.run','reports.export',
+  'expenses.list','settings.get','ui.pages','health'
+]);
 
 // Phải đặt biến môi trường emulator TRƯỚC khi nạp firebase-admin
 if (MODE === 'emulator') {

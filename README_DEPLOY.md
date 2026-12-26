@@ -71,7 +71,7 @@ git commit -m "Thanh Tam web"
    - `FIREBASE_PROJECT_ID` = `<your-project-id>`
    - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(dán toàn bộ nội dung file service-account JSON trên 1 dòng)*
    - `READ_ONLY` = `1`
-   - `PINKMART_NO_AUTOSEED` = `1`
+   - `PINKMART_NO_AUTOSEED` = `1` *(không bắt buộc nữa: ở chế độ `project` server đã tự tắt khởi tạo tự động, nhưng cứ thêm cho chắc)*
 5. Deploy. Render sẽ cấp URL public dạng `https://...onrender.com`.
 
 ### Lưu ý Render free
