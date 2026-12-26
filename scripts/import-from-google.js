@@ -67,7 +67,7 @@ async function main() {
   const pdfsExport = JSON.parse(fs.readFileSync(path.join(IMPORT_DIR, 'pdfs.json'), 'utf8'));
   if (!sheetsExport.ok || !treeExport.ok) throw new Error('File xuất dữ liệu không hợp lệ');
 
-  const store = new FirebaseStore(initFirebaseApp(), { storageBucket: STORAGE_BUCKET });
+  const store = new FirebaseStore(initFirebaseApp(), { storageBucket: STORAGE_BUCKET, fileStorage: FILE_STORAGE });
   await store.init();
   await store.reset();
   console.log('• Đã xóa sạch dữ liệu hiện tại trên Firebase (' + MODE + ').');
