@@ -36,6 +36,11 @@ if (MODE === 'emulator') {
   process.env.FIRESTORE_EMULATOR_HOST = process.env.FIRESTORE_EMULATOR_HOST || '127.0.0.1:8080';
   process.env.FIREBASE_STORAGE_EMULATOR_HOST = process.env.FIREBASE_STORAGE_EMULATOR_HOST || '127.0.0.1:9199';
   process.env.GCLOUD_PROJECT = process.env.GCLOUD_PROJECT || PROJECT_ID;
+} else {
+  // Quan trọng: .env local có thể chứa địa chỉ emulator; trong chế độ project phải xóa bỏ
+  // để firebase-admin không âm thầm ghi vào emulator thay vì Firestore thật.
+  delete process.env.FIRESTORE_EMULATOR_HOST;
+  delete process.env.FIREBASE_STORAGE_EMULATOR_HOST;
 }
 
 const admin = require('firebase-admin');
