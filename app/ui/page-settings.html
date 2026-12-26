@@ -1,0 +1,292 @@
+<script>
+/* ==================================================================
+   Trang Cài đặt
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = { view: null, data: null, backup: null, suffix: '', seeding: false, backingUp: false };
+
+  function isAdmin() { return !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin); }
+  function isLocal() {
+    if (typeof window.PINKMART_LOCAL !== 'undefined') return !!window.PINKMART_LOCAL;
+    return location.protocol === 'http:' && /^(localhost|127\.|0\.0\.0\.0)/.test(location.hostname);
+  }
+  function val(k, def) {
+    var s = (S.data && S.data.settings) || {};
+    return s[k] === undefined || s[k] === null ? (def === undefined ? '' : def) : s[k];
+  }
+  function bool(k) {
+    var v = val(k);
+    return v === true || v === 'TRUE' || v === 'true' || v === 1;
+  }
+
+  function render(view, params) {
+    S.view = view;
+    if (params && params.saved) S.suffix = '?saved=' + encodeURIComponent(params.saved);
+    view.innerHTML = PM.loadingHtml('Đang tải cài đặt...');
+    load();
+  }
+
+  function load() {
+    Promise.all([
+      PM.call('settings.get', {}),
+      PM.call('settings.backupStatus', {}).catch(function () { return null; })
+    ]).then(function (res) {
+      S.data = res[0];
+      S.backup = res[1];
+      draw();
+    }).catch(function (e) {
+      var v = document.getElementById('view');
+      if (v) v.innerHTML = '<div class="card card-pad"><div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div><b>Không tải được cài đặt.</b> ' + PM.h(PM.errorMessage(e)) + '</div></div>' +
+        '<div class="mt-12"><button class="btn btn-outline btn-sm" id="st-retry">' + PM.icon('refresh', 15) + ' Thử lại</button></div></div>';
+      var b = document.getElementById('st-retry');
+      if (b) b.addEventListener('click', function () { load(); });
+    });
+  }
+
+  function fieldRow(id, label, value, opts) {
+    opts = opts || {};
+    var input = opts.multiline
+      ? '<textarea class="input" id="' + id + '" rows="' + (opts.rows || 3) + '" placeholder="' + PM.escAttr(opts.placeholder || '') + '" ' + (opts.readonly ? 'readonly' : '') + '>' + PM.h(value) + '</textarea>'
+      : '<input class="input" id="' + id + '" type="' + (opts.type || 'text') + '" value="' + PM.escAttr(value) + '" placeholder="' + PM.escAttr(opts.placeholder || '') + '" ' + (opts.readonly ? 'readonly' : '') + (opts.attrs ? ' ' + opts.attrs : '') + '>';
+    return '<div class="field">' +
+      (opts.inline ? '' : '<label for="' + id + '">' + PM.h(label) + (opts.req ? ' <span class="req">*</span>' : '') + '</label>') +
+      (opts.inline
+        ? '<div class="setting-row"><div class="sr-text"><div class="sr-title">' + PM.h(label) + '</div>' + (opts.hint ? '<div class="sr-desc">' + PM.h(opts.hint) + '</div>' : '') + '</div>' + input + '</div>'
+        : input + (opts.hint ? '<div class="hint">' + PM.h(opts.hint) + '</div>' : '')) +
+      '</div>';
+  }
+
+  function switchRow(key, title, hint) {
+    return '<div class="setting-row"><div class="sr-text"><div class="sr-title">' + PM.h(title) + '</div><div class="sr-desc">' + PM.h(hint || '') + '</div></div>' +
+      '<label class="switch"><input type="checkbox" id="st-' + key + '" ' + (bool(key) ? 'checked' : '') + '><span></span></label></div>';
+  }
+
+  function draw() {
+    var v = document.getElementById('view');
+    if (!v) return;
+    var admin = isAdmin();
+    var d = S.data || {};
+    var user = d.user || {};
+    var b = S.backup;
+
+    var header = '<div class="card card-pad mb-16" style="background:linear-gradient(135deg,#FFF7FA 0%,#FFEAF2 100%);border-color:var(--pink)">' +
+      '<div class="flex between wrap gap-12">' +
+        '<div class="flex gap-12">' +
+          '<div style="width:46px;height:46px;border-radius:15px;background:linear-gradient(135deg,#F8C8DC,#E88EAD);color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 8px 18px rgba(232,142,173,.35)">' + PM.icon('settings', 23) + '</div>' +
+          '<div><h3 style="font-size:17px">Cài đặt cửa hàng</h3>' +
+          '<p class="small muted" style="max-width:640px;margin-top:2px">' + (admin
+            ? 'Thay đổi thông tin cửa hàng, phân quyền, quy tắc kho – bán hàng – hóa đơn và sao lưu dữ liệu. Mọi thay đổi được ghi vào nhật ký hoạt động.'
+            : 'Bạn đang dùng tài khoản <b>Nhân viên</b>. Chỉ quản trị viên mới có thể thay đổi cài đặt hệ thống.') + '</p></div>' +
+        '</div>' +
+        (admin ? '<button type="button" class="btn btn-primary btn-lg" id="st-save-top">' + PM.icon('save', 18) + ' Lưu thay đổi</button>' : '') +
+      '</div>' +
+    '</div>';
+
+    var body = '';
+    if (!admin) {
+      body = '<div class="alert-box alert-info mb-16">' + PM.icon('shield', 16) + '<div>Tài khoản <b>' + PM.h(user.email || '') + '</b> có quyền <b>Nhân viên</b>: được bán hàng, nhập hàng, quản lý hóa đơn và xem báo cáo (không gồm lợi nhuận). Các mục bên dưới chỉ để xem.</div></div>' +
+        '<div class="settings-grid">' +
+          '<div class="card card-pad"><div class="section-title">' + PM.icon('home', 17) + ' Thông tin cửa hàng</div>' +
+            fieldRow('st-TEN_CUA_HANG', 'Tên cửa hàng', val('TEN_CUA_HANG'), { readonly: true }) +
+            fieldRow('st-DIA_CHI_CUA_HANG', 'Địa chỉ', val('DIA_CHI_CUA_HANG'), { readonly: true }) +
+            fieldRow('st-DIEN_THOAI_CUA_HANG', 'Số điện thoại', val('DIEN_THOAI_CUA_HANG'), { readonly: true }) +
+            fieldRow('st-MST_CUA_HANG', 'Mã số thuế', val('MST_CUA_HANG'), { readonly: true }) +
+          '</div>' +
+          '<div class="card card-pad"><div class="section-title">' + PM.icon('shield', 17) + ' Tài khoản của bạn</div>' +
+            '<div class="meta-row"><span class="mr-label">Email</span><span class="mr-value">' + PM.h(user.email || '—') + '</span></div>' +
+            '<div class="meta-row"><span class="mr-label">Vai trò</span><span class="mr-value">' + (user.setupMode ? 'Quản trị (chế độ khởi tạo)' : 'Nhân viên') + '</span></div>' +
+            '<div class="meta-row"><span class="mr-label">Phiên bản</span><span class="mr-value">' + PM.h(d.version || '') + '</span></div>' +
+            '<div class="alert-box alert-info mt-12">' + PM.icon('info', 16) + '<div>Liên hệ quản trị viên nếu bạn cần quyền xóa, hủy phiếu, điều chỉnh kho hoặc xem lợi nhuận.</div></div>' +
+          '</div>' +
+        '</div>';
+    } else {
+      body =
+        '<div class="settings-grid">' +
+          '<div>' +
+            '<div class="card card-pad mb-16">' +
+              '<div class="section-title">' + PM.icon('home', 17) + ' Thông tin cửa hàng</div>' +
+              '<div class="small muted mb-12">Hiển thị trên hóa đơn bán hàng, báo cáo PDF và đầu trang.</div>' +
+              fieldRow('st-TEN_CUA_HANG', 'Tên cửa hàng', val('TEN_CUA_HANG'), { req: true, placeholder: 'Thanh Tâm' }) +
+              fieldRow('st-DIA_CHI_CUA_HANG', 'Địa chỉ', val('DIA_CHI_CUA_HANG'), { placeholder: 'Số nhà, đường, phường, thành phố' }) +
+              '<div class="form-grid">' +
+                fieldRow('st-DIEN_THOAI_CUA_HANG', 'Số điện thoại', val('DIEN_THOAI_CUA_HANG'), { placeholder: '0900 000 000' }) +
+                fieldRow('st-MST_CUA_HANG', 'Mã số thuế', val('MST_CUA_HANG'), { placeholder: 'Không bắt buộc' }) +
+              '</div>' +
+            '</div>' +
+
+            '<div class="card card-pad mb-16">' +
+              '<div class="section-title">' + PM.icon('shield', 17) + ' Phân quyền truy cập</div>' +
+              '<div class="small muted mb-12">Hệ thống xác định quyền theo email đăng nhập. Cách nhau bằng dấu phẩy.</div>' +
+              fieldRow('st-EMAIL_QUAN_TRI', 'Email quản trị viên (ADMIN)', val('EMAIL_QUAN_TRI'), { multiline: true, rows: 2, placeholder: 'chucuahang@gmail.com, ketoan@gmail.com', hint: 'Quản trị viên: toàn quyền, gồm xóa, hủy phiếu, điều chỉnh kho, xem lợi nhuận, cài đặt và sao lưu.' }) +
+              fieldRow('st-EMAIL_NHAN_VIEN', 'Email nhân viên (STAFF)', val('EMAIL_NHAN_VIEN'), { multiline: true, rows: 2, placeholder: 'nhanvien1@gmail.com', hint: 'Nhân viên: bán hàng, nhập hàng, quản lý hóa đơn, xem báo cáo không gồm lợi nhuận.' }) +
+              fieldRow('st-BACKUP_EMAIL', 'Email nhận thông báo sao lưu', val('BACKUP_EMAIL'), { placeholder: 'Không bắt buộc' }) +
+              '<div class="alert-box alert-warning mt-8">' + PM.icon('alert', 16) + '<div>Không thể xóa email quản trị của chính bạn. Khi danh sách phân quyền trống, hệ thống chạy ở chế độ khởi tạo (mọi người có quyền quản trị).</div></div>' +
+            '</div>' +
+
+            '<div class="card card-pad mb-16">' +
+              '<div class="section-title">' + PM.icon('warehouse', 17) + ' Kho & bán hàng</div>' +
+              '<div class="form-grid">' +
+                fieldRow('st-TON_TOI_THIEU_MAC_DINH', 'Tồn kho tối thiểu mặc định', val('TON_TOI_THIEU_MAC_DINH', '5'), { type: 'number', attrs: 'min="0" step="1"', hint: 'Dùng khi thêm sản phẩm mới; sản phẩm dưới mức này sẽ cảnh báo sắp hết.' }) +
+                fieldRow('st-MAX_PDF_MB', 'Dung lượng tối đa mỗi file PDF (MB)', val('MAX_PDF_MB', '10'), { type: 'number', attrs: 'min="1" max="50" step="1"', hint: 'Từ 1 đến 50 MB. Áp dụng khi tải hóa đơn PDF lên.' }) +
+              '</div>' +
+              switchRow('CHO_PHEP_SUA_GIA', 'Cho phép sửa giá bán khi thanh toán', 'Khi bật, quản trị viên có thể nhập giá bán khác giá niêm yết trong màn hình bán hàng.') +
+              switchRow('CHO_PHEP_BAN_VUOT_TON', 'Cho phép bán vượt tồn kho (có xác nhận)', 'Mặc định hệ thống chặn bán vượt tồn kho. Khi bật, quản trị viên có thể xác nhận bán vượt tồn cho từng hóa đơn.') +
+              switchRow('OCR_ENABLED', 'Tự động đọc dữ liệu hóa đơn PDF', 'Đọc số hóa đơn, ngày lập, MST, tiền thuế từ lớp văn bản PDF. Bạn luôn xem lại trước khi lưu; hệ thống không tự đoán.') +
+            '</div>' +
+          '</div>' +
+
+          '<div>' +
+            '<div class="card card-pad mb-16">' +
+              '<div class="section-title">' + PM.icon('database', 17) + ' Sao lưu dữ liệu</div>' +
+              switchRow('AUTO_BACKUP', 'Tự động sao lưu hằng ngày', 'Tự tạo bản sao dữ liệu mỗi ngày và tự dọn bản cũ hơn 30 ngày.') +
+              '<div class="mt-12 small">' +
+                '<div class="meta-row"><span class="mr-label">Lần sao lưu gần nhất</span><span class="mr-value">' + (b && b.lastBackup ? PM.dateTimeVn(b.lastBackup) : 'Chưa sao lưu lần nào') + '</span></div>' +
+                '<div class="meta-row"><span class="mr-label">Thời hạn lưu bản sao</span><span class="mr-value">' + PM.num((b && b.keepDays) || 30) + ' ngày</span></div>' +
+              '</div>' +
+              '<button type="button" class="btn btn-primary btn-block mt-12" id="st-backup-now">' + PM.icon('database', 16) + ' Sao lưu ngay</button>' +
+              '<div class="hint mt-8">Mỗi lần sao lưu tạo một bản chụp đầy đủ dữ liệu để có thể khôi phục khi cần. Dữ liệu đang chạy không bị ghi đè.</div>' +
+              (b && b.recent && b.recent.length
+                ? '<div class="small strong mt-12 mb-8">Bản sao lưu gần đây</div><div class="small">' + b.recent.slice(0, 6).map(function (f) {
+                    return '<div class="meta-row"><span class="mr-label" style="max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' + PM.h(f.name) + '</span><span class="mr-value"><a href="' + PM.h(f.url) + '" target="_blank" rel="noopener">Mở</a></span></div>';
+                  }).join('') + '</div>'
+                : '') +
+            '</div>' +
+
+            '<div class="card card-pad mb-16">' +
+              '<div class="section-title">' + PM.icon('link', 17) + ' Hệ thống</div>' +
+              '<div class="meta-row"><span class="mr-label">Mã cửa hàng</span><span class="mr-value">' + PM.h((d.storeId || (d.system && d.system.storeId) || 'local')) + '</span></div>' +
+              '<div class="meta-row"><span class="mr-label">Khởi tạo lúc</span><span class="mr-value">' + (d.setupAt ? PM.dateTimeVn(d.setupAt) : '—') + '</span></div>' +
+              '<div class="meta-row"><span class="mr-label">Phiên bản</span><span class="mr-value">' + PM.h(d.version || '') + '</span></div>' +
+              '<div class="alert-box alert-info mt-12">' + PM.icon('shield', 16) + '<div>Dữ liệu được lưu an toàn trên máy chủ của hệ thống, <b>không lộ ra trình duyệt</b>. File hóa đơn PDF được lưu riêng tư.</div></div>' +
+            '</div>' +
+
+            '<div class="card card-pad mb-16">' +
+              '<div class="section-title">' + PM.icon('sparkle', 17) + ' Dữ liệu mẫu</div>' +
+              '<div class="small muted mb-12">Thêm danh mục, sản phẩm, nhà cung cấp, khách hàng và giao dịch mẫu <b>chỉ khi bảng dữ liệu đang trống</b>. Dữ liệu hiện có của bạn không bị xóa hay ghi đè.</div>' +
+              '<button type="button" class="btn btn-soft btn-block" id="st-seed">' + PM.icon('sparkle', 16) + ' Thêm dữ liệu mẫu (nếu đang trống)</button>' +
+            '</div>' +
+
+            '<div class="card card-pad">' +
+              '<div class="section-title">' + PM.icon('info', 17) + ' Thông tin tài khoản</div>' +
+              '<div class="meta-row"><span class="mr-label">Email đăng nhập</span><span class="mr-value">' + PM.h(user.email || '—') + '</span></div>' +
+              '<div class="meta-row"><span class="mr-label">Vai trò</span><span class="mr-value"><span class="badge badge-pink">Quản trị viên (ADMIN)</span></span></div>' +
+              '<div class="meta-row"><span class="mr-label">Ngày hôm nay</span><span class="mr-value">' + PM.dateVn(PM.todayIso()) + '</span></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="flex gap-8 mt-16" style="justify-content:flex-end"><button type="button" class="btn btn-outline" id="st-reload">' + PM.icon('refresh', 16) + ' Hoàn tác thay đổi</button>' +
+        '<button type="button" class="btn btn-primary btn-lg" id="st-save">' + PM.icon('save', 17) + ' Lưu thay đổi</button></div>';
+    }
+
+    v.innerHTML = header + body;
+
+    if (admin) {
+      var topBtn = v.querySelector('#st-save-top');
+      if (topBtn) topBtn.addEventListener('click', function () { saveSettings(topBtn); });
+      var saveBtn = v.querySelector('#st-save');
+      if (saveBtn) saveBtn.addEventListener('click', function () { saveSettings(saveBtn); });
+      var reloadBtn = v.querySelector('#st-reload');
+      if (reloadBtn) reloadBtn.addEventListener('click', function () { load(); });
+      var backupBtn = v.querySelector('#st-backup-now');
+      if (backupBtn) backupBtn.addEventListener('click', function () { backupNow(backupBtn); });
+      var seedBtn = v.querySelector('#st-seed');
+      if (seedBtn) seedBtn.addEventListener('click', seedDemo);
+    }
+  }
+
+  function collectSettings() {
+    var $ = function (id) { return document.getElementById('st-' + id); };
+    var out = {
+      TEN_CUA_HANG: $('TEN_CUA_HANG').value.trim(),
+      DIA_CHI_CUA_HANG: $('DIA_CHI_CUA_HANG').value.trim(),
+      DIEN_THOAI_CUA_HANG: $('DIEN_THOAI_CUA_HANG').value.trim(),
+      MST_CUA_HANG: $('MST_CUA_HANG').value.trim(),
+      EMAIL_QUAN_TRI: $('EMAIL_QUAN_TRI').value.trim(),
+      EMAIL_NHAN_VIEN: $('EMAIL_NHAN_VIEN').value.trim(),
+      BACKUP_EMAIL: $('BACKUP_EMAIL').value.trim(),
+      TON_TOI_THIEU_MAC_DINH: Math.max(0, Math.round(Number($('TON_TOI_THIEU_MAC_DINH').value) || 0)),
+      MAX_PDF_MB: Math.round(Number($('MAX_PDF_MB').value) || 0),
+      CHO_PHEP_SUA_GIA: $('CHO_PHEP_SUA_GIA').checked,
+      CHO_PHEP_BAN_VUOT_TON: $('CHO_PHEP_BAN_VUOT_TON').checked,
+      OCR_ENABLED: $('OCR_ENABLED').checked,
+      AUTO_BACKUP: $('AUTO_BACKUP').checked
+    };
+    return out;
+  }
+
+  function saveSettings(btn) {
+    var values = collectSettings();
+    if (!values.TEN_CUA_HANG) { PM.toast('Vui lòng nhập tên cửa hàng.', 'warning'); document.getElementById('st-TEN_CUA_HANG').focus(); return; }
+    if (!values.MAX_PDF_MB || values.MAX_PDF_MB < 1 || values.MAX_PDF_MB > 50) { PM.toast('Dung lượng PDF tối đa phải từ 1 đến 50 MB.', 'warning'); document.getElementById('st-MAX_PDF_MB').focus(); return; }
+    var adminEmails = values.EMAIL_QUAN_TRI.split(/[;,]/).map(function (s) { return s.trim(); }).filter(Boolean);
+    if (!adminEmails.length) { PM.toast('Phải có ít nhất một email quản trị viên.', 'warning'); document.getElementById('st-EMAIL_QUAN_TRI').focus(); return; }
+    var re = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    var bad = adminEmails.concat(values.EMAIL_NHAN_VIEN.split(/[;,]/).map(function (s) { return s.trim(); }).filter(Boolean)).filter(function (e) { return !re.test(e); });
+    if (bad.length) { PM.toast('Email không hợp lệ: ' + bad.join(', '), 'warning', 5000); return; }
+    if (values.BACKUP_EMAIL && !re.test(values.BACKUP_EMAIL)) { PM.toast('Email nhận thông báo sao lưu không hợp lệ.', 'warning'); return; }
+    var prev = btn ? btn.innerHTML : '';
+    PM.setBtnLoading(btn, true);
+    PM.call('settings.save', { settings: values }).then(function (res) {
+      PM.setBtnLoading(btn, false);
+      S.data = res;
+      S.backup = null;
+      PM.toast('Đã lưu cài đặt. Thông tin mới có hiệu lực ngay.', 'success');
+      PM.refreshBoot();
+      PM.call('settings.backupStatus', {}).then(function (b) { S.backup = b; draw(); }, function () { draw(); });
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.innerHTML = prev; }
+      PM.toast('Không lưu được cài đặt: ' + PM.errorMessage(e), 'error', 6500);
+    });
+  }
+
+  function backupNow(btn) {
+    if (S.backingUp) return;
+    PM.confirmDialog({
+      title: 'Sao lưu dữ liệu ngay?', icon: 'database', okText: 'Bắt đầu sao lưu',
+      message: 'Hệ thống sẽ tạo một bản sao lưu đầy đủ toàn bộ dữ liệu của cửa hàng. Quá trình có thể mất vài giây.'
+    }).then(function (ok) {
+      if (!ok) return;
+      S.backingUp = true;
+      PM.setBtnLoading(btn, true);
+      PM.call('settings.backup', {}).then(function (res) {
+        S.backingUp = false;
+        PM.setBtnLoading(btn, false);
+        PM.toast('Đã sao lưu: ' + (res.backupName || '') + '. Dữ liệu đã được lưu an toàn.', 'success', 5000);
+        PM.call('settings.backupStatus', {}).then(function (b) { S.backup = b; draw(); }, function () { draw(); });
+      }).catch(function (e) {
+        S.backingUp = false;
+        PM.setBtnLoading(btn, false);
+        PM.toast('Không sao lưu được: ' + PM.errorMessage(e), 'error', 6500);
+      });
+    });
+  }
+
+  function seedDemo() {
+    if (S.seeding) return;
+    PM.confirmDialog({
+      title: 'Thêm dữ liệu mẫu?', icon: 'sparkle', okText: 'Thêm dữ liệu mẫu',
+      message: 'Hệ thống chỉ thêm danh mục, sản phẩm, nhà cung cấp, khách hàng và giao dịch mẫu vào những bảng <b>đang trống</b>. Nếu bảng đã có dữ liệu, bảng đó được giữ nguyên — không xóa, không ghi đè.'
+    }).then(function (ok) {
+      if (!ok) return;
+      S.seeding = true;
+      PM.call('settings.seedDemo', {}).then(function () {
+        S.seeding = false;
+        PM.toast('Đã kiểm tra và thêm dữ liệu mẫu vào các bảng còn trống.', 'success', 4500);
+        PM.refreshBoot();
+        load();
+      }).catch(function (e) {
+        S.seeding = false;
+        PM.toast(PM.errorMessage(e), 'error', 6000);
+      });
+    });
+  }
+
+  Pages.settings = {
+    render: render,
+    destroy: function () {}
+  };
+})();
+</script>

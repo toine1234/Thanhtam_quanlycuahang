@@ -1,0 +1,594 @@
+<script>
+/* ==================================================================
+   Trang Bán hàng (POS)
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = {
+    products: [],
+    categories: [],
+    customers: [],
+    cart: [],            // { ma_sp, ten_sp, don_gia, gia_ban, so_luong, ton_kho, don_vi_tinh, sua_gia }
+    cat: '',
+    q: '',
+    maKh: '',
+    payMethod: 'TIEN_MAT',
+    discount: 0,
+    paidStr: '',        // rỗng = thu đủ
+    givenStr: '',
+    note: '',
+    view: null,
+    sales: [],
+    salesPage: 1,
+    salesQ: '',
+    salesStatus: '',
+    tab: 'pos',
+    submitting: false,
+    suggestOpen: false
+  };
+
+  function canSuaGia() {
+    var b = PM.state.boot || {};
+    return !!(b.user && b.user.isAdmin && b.settings && b.settings.choPhepSuaGia);
+  }
+
+  function render(view) {
+    S.view = view;
+    view.innerHTML = '<div class="tabs" id="pos-tabs">' +
+      '<button class="tab active" data-tab="pos">' + PM.icon('cart', 16) + ' Bán hàng</button>' +
+      '<button class="tab" data-tab="history">' + PM.icon('receipt', 16) + ' Lịch sử bán hàng</button>' +
+      '</div><div id="pos-body">' + PM.loadingHtml('Đang tải sản phẩm...') + '</div>';
+    view.querySelectorAll('#pos-tabs .tab').forEach(function (t) {
+      t.addEventListener('click', function () {
+        S.tab = t.getAttribute('data-tab');
+        view.querySelectorAll('#pos-tabs .tab').forEach(function (x) { x.classList.toggle('active', x === t); });
+        if (S.tab === 'history') renderHistory(); else renderPos();
+      });
+    });
+    Promise.all([
+      PM.fetchAll('products.list', { includeHidden: 0 }),
+      PM.fetchAll('customers.list', { includeHidden: 0 })
+    ]).then(function (res) {
+      S.products = (res[0] || []).filter(function (p) { return p.trang_thai === 'DANG_BAN'; });
+      S.customers = res[1] || [];
+      S.categories = (PM.state.boot && PM.state.boot.categories) || [];
+      // Đồng bộ giỏ hàng với tồn kho mới nhất
+      S.cart.forEach(function (c) {
+        var fresh = S.products.filter(function (p) { return p.ma_sp === c.ma_sp; })[0];
+        if (fresh) { c.ton_kho = fresh.ton_kho; c.don_gia = fresh.gia_ban; c.gia_ban = fresh.gia_ban; c.ten_sp = fresh.ten_sp; c.don_vi_tinh = fresh.don_vi_tinh; }
+      });
+      if (S.tab === 'history') renderHistory(); else renderPos();
+    }).catch(function (e) {
+      view.querySelector('#pos-body').innerHTML = '<div class="card card-pad">' + PM.emptyHtml('alert', 'Không tải được dữ liệu bán hàng', PM.errorMessage(e)) + '</div>';
+    });
+  }
+
+  /* ---------------- Giao diện POS ---------------- */
+
+  function renderPos() {
+    var body = S.view.querySelector('#pos-body');
+    if (!body) return;
+    body.innerHTML = '<div class="pos-layout">' +
+      '<div class="card pos-products">' +
+        '<div class="pos-search-row">' +
+          '<div class="search-box grow"><span>' + PM.icon('search', 17) + '</span><input class="input" id="pos-search" placeholder="Tìm sản phẩm theo tên hoặc mã..." value="' + PM.h(S.q) + '" autocomplete="off"></div>' +
+          '<button class="btn btn-outline btn-sm" id="pos-clear-cart">' + PM.icon('trash', 15) + ' Xóa giỏ</button>' +
+        '</div>' +
+        '<div class="cat-chips" id="pos-cats"></div>' +
+        '<div class="pos-grid" id="pos-grid"></div>' +
+      '</div>' +
+      '<div class="pos-cart-backdrop" id="pos-cart-backdrop"></div>' +
+      '<div class="card pos-cart" id="pos-cart"></div>' +
+      '</div>' +
+      '<button class="cart-float" id="cart-float"><span>' + PM.icon('cart', 18) + ' Xem giỏ hàng</span><span class="cf-count" id="cf-count">0 món · 0đ</span></button>';
+
+    renderCats();
+    renderGrid();
+    renderCart();
+
+    var search = document.getElementById('pos-search');
+    search.addEventListener('input', PM.debounce(function () { S.q = search.value.trim(); renderGrid(); }, 180));
+    document.getElementById('pos-clear-cart').addEventListener('click', function () {
+      if (!S.cart.length) return;
+      PM.confirmDialog({ title: 'Xóa giỏ hàng?', message: 'Toàn bộ sản phẩm trong giỏ sẽ bị xóa.', danger: true, okText: 'Xóa giỏ' }).then(function (ok) {
+        if (ok) { S.cart = []; S.discount = 0; S.paidStr = ''; S.givenStr = ''; S.note = ''; renderGrid(); renderCart(); }
+      });
+    });
+    var floatBtn = document.getElementById('cart-float');
+    floatBtn.addEventListener('click', function () { toggleCart(true); });
+  }
+
+  function toggleCart(open) {
+    var cart = document.getElementById('pos-cart');
+    var bd = document.getElementById('pos-cart-backdrop');
+    if (!cart) return;
+    cart.classList.toggle('open', open);
+    if (bd) bd.classList.toggle('open', open);
+  }
+
+  function renderCats() {
+    var wrap = document.getElementById('pos-cats');
+    if (!wrap) return;
+    var cats = S.categories || [];
+    var html = '<button class="chip ' + (!S.cat ? 'active' : '') + '" data-cat="">Tất cả</button>' +
+      cats.map(function (c) {
+        return '<button class="chip ' + (S.cat === c.ma_danh_muc ? 'active' : '') + '" data-cat="' + PM.h(c.ma_danh_muc) + '">' + PM.h(c.ten_danh_muc) + '</button>';
+      }).join('');
+    wrap.innerHTML = html;
+    wrap.querySelectorAll('.chip').forEach(function (ch) {
+      ch.addEventListener('click', function () { S.cat = ch.getAttribute('data-cat'); renderCats(); renderGrid(); });
+    });
+  }
+
+  function cartQty(ma) {
+    var c = S.cart.filter(function (x) { return x.ma_sp === ma; })[0];
+    return c ? c.so_luong : 0;
+  }
+
+  function filteredProducts() {
+    var q = S.q.toLowerCase();
+    return S.products.filter(function (p) {
+      if (S.cat && p.ma_danh_muc !== S.cat) return false;
+      if (q && (p.ten_sp || '').toLowerCase().indexOf(q) < 0 && (p.ma_sp || '').toLowerCase().indexOf(q) < 0) return false;
+      return true;
+    });
+  }
+
+  function renderGrid() {
+    var grid = document.getElementById('pos-grid');
+    if (!grid) return;
+    var list = filteredProducts();
+    if (!list.length) {
+      grid.innerHTML = '<div style="grid-column:1/-1">' + PM.emptyHtml('search', 'Không tìm thấy sản phẩm', 'Thử từ khóa khác hoặc chọn nhóm khác.') + '</div>';
+      return;
+    }
+    grid.innerHTML = list.map(function (p) {
+      var inCart = cartQty(p.ma_sp);
+      var out = p.ton_kho <= 0 && !inCart;
+      var low = p.ton_kho > 0 && p.ton_kho <= p.ton_toi_thieu;
+      return '<button type="button" class="pos-item ' + (out ? 'out' : '') + ' ' + (low ? 'low' : '') + '" data-sp="' + PM.h(p.ma_sp) + '" title="' + PM.h(p.ten_sp) + '">' +
+        (inCart ? '<span class="pi-in-cart">' + PM.num(inCart) + '</span>' : '') +
+        '<span class="pi-cat">' + PM.h(p.ten_danh_muc || 'Khác') + '</span>' +
+        '<span class="pi-name">' + PM.h(p.ten_sp) + '</span>' +
+        '<span class="pi-bottom"><span class="pi-price">' + PM.money(p.gia_ban) + '</span>' +
+        '<span class="pi-stock">' + (p.ton_kho <= 0 ? 'Hết hàng' : 'Còn ' + PM.num(p.ton_kho) + ' ' + PM.h(p.don_vi_tinh || '')) + '</span></span>' +
+        '</button>';
+    }).join('');
+    grid.querySelectorAll('.pos-item').forEach(function (el) {
+      el.addEventListener('click', function () { addToCart(el.getAttribute('data-sp')); });
+    });
+  }
+
+  function addToCart(ma) {
+    var p = S.products.filter(function (x) { return x.ma_sp === ma; })[0];
+    if (!p) return;
+    var allowOversell = PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin && PM.state.boot.settings && PM.state.boot.settings.choPhepBanVuotTon;
+    var existing = S.cart.filter(function (c) { return c.ma_sp === ma; })[0];
+    var nextQty = (existing ? existing.so_luong : 0) + 1;
+    if (p.ton_kho <= 0 && !allowOversell) {
+      PM.toast('"' + p.ten_sp + '" đã hết hàng.', 'warning', 2200);
+      return;
+    }
+    if (nextQty > p.ton_kho && !allowOversell) {
+      PM.toast('"' + p.ten_sp + '" chỉ còn ' + PM.num(p.ton_kho) + ' ' + (p.don_vi_tinh || '') + ' trong kho.', 'warning', 2400);
+      return;
+    }
+    if (existing) existing.so_luong = nextQty;
+    else S.cart.push({ ma_sp: p.ma_sp, ten_sp: p.ten_sp, don_gia: p.gia_ban, gia_ban: p.gia_ban, so_luong: 1, ton_kho: p.ton_kho, don_vi_tinh: p.don_vi_tinh || '', sua_gia: false });
+    renderGrid();
+    renderCart();
+  }
+
+  function setQty(ma, qty) {
+    var c = S.cart.filter(function (x) { return x.ma_sp === ma; })[0];
+    if (!c) return;
+    qty = Math.round(Number(qty) || 0);
+    if (qty <= 0) { S.cart = S.cart.filter(function (x) { return x.ma_sp !== ma; }); }
+    else {
+      var allowOversell = PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin && PM.state.boot.settings && PM.state.boot.settings.choPhepBanVuotTon;
+      if (qty > c.ton_kho && !allowOversell) {
+        PM.toast('"' + c.ten_sp + '" chỉ còn ' + PM.num(c.ton_kho) + ' ' + c.don_vi_tinh + '.', 'warning', 2200);
+        qty = c.ton_kho;
+        if (qty <= 0) { S.cart = S.cart.filter(function (x) { return x.ma_sp !== ma; }); renderGrid(); renderCart(); return; }
+      }
+      c.so_luong = qty;
+    }
+    renderGrid();
+    renderCart();
+  }
+
+  function cartTotals() {
+    var subtotal = S.cart.reduce(function (s, c) { return s + c.don_gia * c.so_luong; }, 0);
+    var discount = Math.min(Math.max(Math.round(Number(S.discount) || 0), 0), subtotal);
+    var total = subtotal - discount;
+    var paid = S.paidStr === '' ? total : Math.min(Math.max(Math.round(Number(String(S.paidStr).replace(/[^\d]/g, '')) || 0), 0), total);
+    var given = S.payMethod === 'TIEN_MAT'
+      ? (S.givenStr === '' ? paid : Math.max(Math.round(Number(String(S.givenStr).replace(/[^\d]/g, '')) || 0), paid))
+      : paid;
+    var change = Math.max(0, given - paid);
+    var debt = total - paid;
+    return { subtotal: subtotal, discount: discount, total: total, paid: paid, given: given, change: change, debt: debt };
+  }
+
+  function cartSignature() { return JSON.stringify(S.cart.map(function (c) { return [c.ma_sp, c.so_luong, c.don_gia]; })); }
+
+  function renderCart() {
+    var wrap = document.getElementById('pos-cart');
+    if (!wrap) return;
+    var t = cartTotals();
+    var count = S.cart.reduce(function (s, c) { return s + c.so_luong; }, 0);
+
+    var custOptions = '<option value="">Khách lẻ (không lưu tên)</option>' +
+      S.customers.map(function (c) {
+        return '<option value="' + PM.h(c.ma_kh) + '" ' + (S.maKh === c.ma_kh ? 'selected' : '') + '>' + PM.h(c.ten_kh) + (c.dien_thoai ? ' · ' + PM.h(c.dien_thoai) : '') + (c.cong_no > 0 ? ' (nợ ' + PM.money(c.cong_no) + ')' : '') + '</option>';
+      }).join('');
+
+    var itemsHtml = '';
+    if (!S.cart.length) {
+      itemsHtml = '<div class="cart-empty"><div class="ce-icon">🛒</div>Giỏ hàng đang trống.<br>Chạm vào sản phẩm để thêm vào giỏ.</div>';
+    } else {
+      itemsHtml = S.cart.map(function (c) {
+        var warn = c.so_luong > c.ton_kho ? '<div class="ci-warn">Vượt tồn kho (' + PM.num(c.ton_kho) + ')</div>' : '';
+        var priceHtml = c.sua_gia && canSuaGia()
+          ? '<input class="input input-sm" type="number" min="0" step="500" data-price="' + PM.h(c.ma_sp) + '" value="' + c.don_gia + '" style="width:96px;height:28px;margin-top:2px">'
+          : '<div class="ci-price">' + PM.money(c.don_gia) + ' / ' + PM.h(c.don_vi_tinh) + '</div>';
+        return '<div class="cart-item">' +
+          '<div class="ci-info"><div class="ci-name">' + PM.h(c.ten_sp) + '</div>' + priceHtml + warn + '</div>' +
+          '<div class="qty"><button type="button" data-dec="' + PM.h(c.ma_sp) + '" aria-label="Giảm">−</button>' +
+          '<input type="number" min="0" inputmode="numeric" data-qty="' + PM.h(c.ma_sp) + '" value="' + c.so_luong + '" aria-label="Số lượng">' +
+          '<button type="button" data-inc="' + PM.h(c.ma_sp) + '" aria-label="Tăng">+</button></div>' +
+          '<div class="ci-total">' + PM.money(c.don_gia * c.so_luong) + '</div>' +
+          '<button type="button" class="ci-remove" data-remove="' + PM.h(c.ma_sp) + '" aria-label="Xóa">' + PM.icon('x', 15) + '</button>' +
+          '</div>';
+      }).join('');
+    }
+
+    var payLabels = { TIEN_MAT: ['Tiền mặt', 'wallet'], CHUYEN_KHOAN: ['Chuyển khoản', 'bank'], KHAC: ['Khác', 'card'] };
+    var payHtml = ['TIEN_MAT', 'CHUYEN_KHOAN', 'KHAC'].map(function (m) {
+      return '<button type="button" class="pay-btn ' + (S.payMethod === m ? 'active' : '') + '" data-pay="' + m + '">' + PM.icon(payLabels[m][1], 17) + '<span>' + payLabels[m][0] + '</span></button>';
+    }).join('');
+
+    var paidOptions = '<button type="button" class="btn btn-outline btn-sm ' + (S.paidStr === String(t.total) || S.paidStr === '' ? 'btn-soft' : '') + '" data-paid-full>Thu đủ</button>' +
+      '<button type="button" class="btn btn-outline btn-sm ' + (S.paidStr === '0' ? 'btn-soft' : '') + '" data-paid-zero>Ghi nợ toàn bộ</button>';
+
+    wrap.innerHTML =
+      '<div class="cart-head"><h3>' + PM.icon('cart', 18) + ' Giỏ hàng <span class="cart-count">' + PM.num(count) + '</span></h3>' +
+      '<button type="button" class="btn btn-ghost btn-sm only-mobile" id="cart-close">' + PM.icon('x', 16) + '</button></div>' +
+      '<div class="cart-customer">' +
+        '<select class="input input-sm" id="pos-customer" aria-label="Khách hàng">' + custOptions + '</select>' +
+        '<button type="button" class="btn btn-soft btn-sm" id="pos-add-customer" title="Thêm khách hàng mới">' + PM.icon('plus', 15) + '</button>' +
+      '</div>' +
+      '<div class="cart-items" id="cart-items">' + itemsHtml + '</div>' +
+      '<div class="cart-summary">' +
+        '<div class="sum-row"><span>Tạm tính (' + PM.num(count) + ' món)</span><b>' + PM.money(t.subtotal) + '</b></div>' +
+        '<div class="flex gap-8 mt-4"><span class="muted small nowrap">Giảm giá (đ)</span>' +
+          '<input class="input input-sm" type="number" min="0" step="1000" id="pos-discount" value="' + (S.discount || '') + '" placeholder="0" style="text-align:right"></div>' +
+        '<div class="sum-row total"><span>Tổng thanh toán</span><b>' + PM.money(t.total) + '</b></div>' +
+        '<div class="pay-methods">' + payHtml + '</div>' +
+        '<div class="flex gap-6 wrap" style="align-items:center"><span class="muted small nowrap">Khách trả (đ)</span>' +
+          '<input class="input input-sm" type="number" min="0" step="1000" id="pos-paid" value="' + PM.escAttr(S.paidStr) + '" placeholder="' + t.total + '" style="flex:1;text-align:right">' +
+          paidOptions + '</div>' +
+        '<div class="flex gap-6 wrap" style="align-items:center;margin-top:6px"><span class="muted small nowrap">Tiền khách đưa (đ)</span>' +
+          '<input class="input input-sm" type="number" min="0" step="1000" id="pos-given" value="' + PM.escAttr(S.givenStr) + '" placeholder="' + t.given + '" style="flex:1;text-align:right" ' + (S.payMethod !== 'TIEN_MAT' ? 'disabled' : '') + '></div>' +
+        '<div class="quick-cash" id="quick-cash">' +
+          [t.total, 50000, 100000, 200000, 500000].filter(function (v, i, a) { return v > 0 && a.indexOf(v) === i; }).sort(function (a, b) { return a - b; }).map(function (v) {
+            return '<button type="button" data-cash="' + v + '">' + (v === t.total ? 'Đủ ' : '') + PM.money(v) + '</button>';
+          }).join('') +
+        '</div>' +
+        '<div class="cash-row">' +
+          '<div class="cash-box"><div class="cb-label">Tiền thừa trả khách</div><div class="cb-value change">' + PM.money(t.change) + '</div></div>' +
+          '<div class="cash-box"><div class="cb-label">Còn nợ lại</div><div class="cb-value ' + (t.debt > 0 ? 'debt' : '') + '">' + PM.money(t.debt) + '</div></div>' +
+        '</div>' +
+        (t.debt > 0 && !S.maKh ? '<div class="alert-box alert-warning mt-8">' + PM.icon('alert', 15) + '<div>Đơn còn nợ <b>' + PM.money(t.debt) + '</b>. Vui lòng chọn khách hàng để ghi công nợ.</div></div>' : '') +
+        '<input class="input input-sm mt-8" id="pos-note" placeholder="Ghi chú đơn hàng (không bắt buộc)" value="' + PM.escAttr(S.note) + '">' +
+      '</div>' +
+      '<div class="cart-foot">' +
+        '<button type="button" class="btn btn-primary btn-lg btn-block" id="pos-submit" ' + (S.cart.length ? '' : 'disabled') + '>' + PM.icon('check', 19) + ' Thanh toán ' + PM.money(t.total) + '</button>' +
+      '</div>';
+
+    var cf = document.getElementById('cf-count');
+    if (cf) cf.textContent = PM.num(count) + ' món · ' + PM.money(t.total);
+
+    bindCartEvents(wrap);
+    // Đánh dấu sản phẩm vượt tồn
+    wrap.querySelectorAll('[data-cart-close]').forEach(function (b) { b.addEventListener('click', function () { toggleCart(false); }); });
+  }
+
+  function bindCartEvents(wrap) {
+    var closeBtn = wrap.querySelector('#cart-close');
+    if (closeBtn) closeBtn.addEventListener('click', function () { toggleCart(false); });
+    var bd = document.getElementById('pos-cart-backdrop');
+    if (bd) bd.onclick = function () { toggleCart(false); };
+
+    wrap.querySelectorAll('[data-inc]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var ma = b.getAttribute('data-inc');
+        var c = S.cart.filter(function (x) { return x.ma_sp === ma; })[0];
+        if (c) setQty(ma, c.so_luong + 1);
+      });
+    });
+    wrap.querySelectorAll('[data-dec]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var ma = b.getAttribute('data-dec');
+        var c = S.cart.filter(function (x) { return x.ma_sp === ma; })[0];
+        if (c) setQty(ma, c.so_luong - 1);
+      });
+    });
+    wrap.querySelectorAll('[data-qty]').forEach(function (inp) {
+      inp.addEventListener('change', function () { setQty(inp.getAttribute('data-qty'), inp.value); });
+    });
+    wrap.querySelectorAll('[data-remove]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        S.cart = S.cart.filter(function (x) { return x.ma_sp !== b.getAttribute('data-remove'); });
+        renderGrid(); renderCart();
+      });
+    });
+    wrap.querySelectorAll('[data-price]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var ma = inp.getAttribute('data-price');
+        var c = S.cart.filter(function (x) { return x.ma_sp === ma; })[0];
+        if (c) { c.don_gia = Math.max(0, Math.round(Number(inp.value) || 0)); renderCart(); }
+      });
+    });
+
+    var custSel = wrap.querySelector('#pos-customer');
+    custSel.addEventListener('change', function () { S.maKh = custSel.value; renderCart(); });
+    wrap.querySelector('#pos-add-customer').addEventListener('click', function () {
+      openQuickCustomer(function (c) {
+        S.customers.push(c);
+        S.maKh = c.ma_kh;
+        renderCart();
+      });
+    });
+
+    var disc = wrap.querySelector('#pos-discount');
+    disc.addEventListener('change', function () {
+      S.discount = Math.max(0, Math.round(Number(disc.value) || 0));
+      S.paidStr = ''; S.givenStr = '';
+      renderCart();
+    });
+    disc.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); disc.blur(); } });
+
+    wrap.querySelectorAll('[data-pay]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        S.payMethod = b.getAttribute('data-pay');
+        if (S.payMethod !== 'TIEN_MAT') S.givenStr = '';
+        renderCart();
+      });
+    });
+
+    var paid = wrap.querySelector('#pos-paid');
+    paid.addEventListener('change', function () {
+      S.paidStr = paid.value === '' ? '' : String(Math.max(0, Math.round(Number(paid.value) || 0)));
+      S.givenStr = '';
+      renderCart();
+    });
+    paid.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); paid.blur(); submitSale(); } });
+
+    wrap.querySelectorAll('[data-paid-full]').forEach(function (b) {
+      b.addEventListener('click', function () { S.paidStr = ''; S.givenStr = ''; renderCart(); });
+    });
+    wrap.querySelectorAll('[data-paid-zero]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (!S.maKh) { PM.toast('Chọn khách hàng trước khi ghi nợ.', 'warning'); return; }
+        S.paidStr = '0'; S.givenStr = ''; renderCart();
+      });
+    });
+
+    var given = wrap.querySelector('#pos-given');
+    given.addEventListener('change', function () {
+      S.givenStr = given.value === '' ? '' : String(Math.max(0, Math.round(Number(given.value) || 0)));
+      renderCart();
+    });
+    given.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); given.blur(); submitSale(); } });
+
+    wrap.querySelectorAll('[data-cash]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        S.givenStr = b.getAttribute('data-cash');
+        renderCart();
+      });
+    });
+
+    var note = wrap.querySelector('#pos-note');
+    note.addEventListener('input', function () { S.note = note.value; });
+
+    var submit = wrap.querySelector('#pos-submit');
+    if (submit) submit.addEventListener('click', submitSale);
+  }
+
+  function openQuickCustomer(onCreated) {
+    var m = PM.openModal({
+      size: 'sm', title: 'Thêm nhanh khách hàng', icon: 'user',
+      body: '<div class="form-grid">' +
+        '<div class="field span-2"><label>Tên khách hàng <span class="req">*</span></label><input class="input" id="qc-name" placeholder="Ví dụ: Chị Lan"></div>' +
+        '<div class="field span-2"><label>Số điện thoại</label><input class="input" id="qc-phone" placeholder="09xx xxx xxx" inputmode="tel"></div>' +
+        '<div class="field span-2"><label>Địa chỉ</label><input class="input" id="qc-addr" placeholder="Không bắt buộc"></div>' +
+        '</div>',
+      footer: '<button type="button" class="btn btn-outline" data-close>Hủy</button><button type="button" class="btn btn-primary" id="qc-save">' + PM.icon('save', 16) + ' Lưu khách hàng</button>'
+    });
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    var save = m.el.querySelector('#qc-save');
+    save.addEventListener('click', function () {
+      var ten = m.el.querySelector('#qc-name').value.trim();
+      if (!ten) { PM.toast('Vui lòng nhập tên khách hàng.', 'warning'); return; }
+      PM.setBtnLoading(save, true);
+      PM.call('customers.save', { ten_kh: ten, dien_thoai: m.el.querySelector('#qc-phone').value.trim(), dia_chi: m.el.querySelector('#qc-addr').value.trim() })
+        .then(function (c) {
+          PM.toast('Đã thêm khách hàng ' + c.ten_kh + '.');
+          PM.setBtnLoading(save, false);
+          m.close();
+          if (onCreated) onCreated(c);
+          PM.refreshBoot();
+        }).catch(function (e) { PM.setBtnLoading(save, false); PM.toast(PM.errorMessage(e), 'error'); });
+    });
+    setTimeout(function () { var i = m.el.querySelector('#qc-name'); if (i) i.focus(); }, 80);
+  }
+
+  function submitSale() {
+    if (S.submitting) return;
+    if (!S.cart.length) { PM.toast('Giỏ hàng đang trống.', 'warning'); return; }
+    var t = cartTotals();
+    if (t.debt > 0 && !S.maKh) { PM.toast('Đơn còn nợ ' + PM.money(t.debt) + '. Vui lòng chọn khách hàng hoặc thu đủ tiền.', 'warning'); return; }
+    var payload = {
+      items: S.cart.map(function (c) {
+        var it = { ma_sp: c.ma_sp, so_luong: c.so_luong };
+        if (canSuaGia() && c.don_gia !== c.gia_ban) it.don_gia = c.don_gia;
+        return it;
+      }),
+      ma_kh: S.maKh,
+      giam_gia: t.discount,
+      thanh_toan: t.paid,
+      phuong_thuc: S.payMethod,
+      tien_khach_dua: S.payMethod === 'TIEN_MAT' ? t.given : t.paid,
+      ghi_chu: S.note || ''
+    };
+    if (t.debt > 0) payload.thanh_toan = t.paid;
+    doSale(payload, false);
+  }
+
+  function doSale(payload, allowOversell) {
+    S.submitting = true;
+    var btn = document.getElementById('pos-submit');
+    PM.setBtnLoading(btn, true);
+    if (allowOversell) payload.allowOversell = true;
+    PM.call('sales.create', payload).then(function (res) {
+      S.submitting = false;
+      S.cart = []; S.discount = 0; S.paidStr = ''; S.givenStr = ''; S.note = ''; S.maKh = '';
+      PM.toast('Thanh toán thành công! Hóa đơn ' + res.sale.ma_hoa_don);
+      toggleCart(false);
+      // Cập nhật tồn kho tại chỗ
+      payload.items.forEach(function (it) {
+        var p = S.products.filter(function (x) { return x.ma_sp === it.ma_sp; })[0];
+        if (p) p.ton_kho = Math.max(0, p.ton_kho - it.so_luong);
+      });
+      renderGrid();
+      renderCart();
+      PM.refreshBoot();
+      showReceipt(res);
+    }).catch(function (e) {
+      S.submitting = false;
+      PM.setBtnLoading(btn, false);
+      var boot = PM.state.boot || {};
+      if (e.code === 'INSUFFICIENT_STOCK' && e.details && e.details.canOversell && boot.settings && boot.settings.choPhepBanVuotTon) {
+        PM.confirmDialog({
+          title: 'Tồn kho không đủ', icon: 'alert', danger: true, okText: 'Vẫn bán vượt tồn',
+          message: PM.h(PM.errorMessage(e)) + '<br><br>Bạn là quản trị viên và đã bật cho phép bán vượt tồn. Xác nhận bán vượt tồn kho?'
+        }).then(function (ok) { if (ok) doSale(payload, true); });
+        return;
+      }
+      if (e.code === 'INSUFFICIENT_STOCK') {
+        // Tải lại tồn kho mới nhất để người dùng thấy đúng số lượng
+        PM.call('products.list', { pageSize: 200 }).then(function (r) {
+          var map = {}; (r.items || []).forEach(function (p) { map[p.ma_sp] = p; });
+          S.products.forEach(function (p) { if (map[p.ma_sp]) p.ton_kho = map[p.ma_sp].ton_kho; });
+          renderGrid();
+        }).catch(function () {});
+      }
+      PM.toast(PM.errorMessage(e), 'error', 6500);
+    });
+  }
+
+  function showReceipt(res) {
+    var s = res.sale;
+    var isAdmin = res.profit !== null && res.profit !== undefined;
+    var m = PM.openModal({
+      size: 'sm', title: 'Thanh toán thành công', icon: 'check',
+      body: '<div class="text-center mb-12"><div style="width:64px;height:64px;border-radius:50%;background:var(--green-bg);color:var(--green);display:grid;place-items:center;margin:0 auto 10px">' + PM.icon('check', 32) + '</div>' +
+        '<h3 style="font-size:20px;color:var(--pink-deep)">' + PM.h(s.ma_hoa_don) + '</h3>' +
+        '<p class="muted small mt-4">' + PM.dateVn(s.ngay_ban) + ' · ' + PM.h(s.ten_kh || 'Khách lẻ') + '</p></div>' +
+        '<div class="meta-row"><span class="mr-label">Tổng tiền hàng</span><span class="mr-value">' + PM.money(s.tong_tien) + '</span></div>' +
+        (s.giam_gia ? '<div class="meta-row"><span class="mr-label">Giảm giá</span><span class="mr-value">-' + PM.money(s.giam_gia) + '</span></div>' : '') +
+        '<div class="meta-row"><span class="mr-label">Khách thanh toán</span><span class="mr-value text-pink">' + PM.money(s.thanh_toan) + '</span></div>' +
+        (s.phuong_thuc === 'TIEN_MAT' ? '<div class="meta-row"><span class="mr-label">Tiền khách đưa</span><span class="mr-value">' + PM.money(s.tien_khach_dua) + '</span></div>' +
+          '<div class="meta-row"><span class="mr-label">Tiền thừa</span><span class="mr-value text-green">' + PM.money(s.tien_thua) + '</span></div>' : '') +
+        (s.cong_no ? '<div class="meta-row"><span class="mr-label">Ghi nợ</span><span class="mr-value text-red">' + PM.money(s.cong_no) + '</span></div>' : '') +
+        (isAdmin ? '<div class="meta-row"><span class="mr-label">Lợi nhuận đơn</span><span class="mr-value text-green">' + PM.money(res.profit) + '</span></div>' : ''),
+      footer: '<button type="button" class="btn btn-outline" data-close>Đóng</button>' +
+        '<button type="button" class="btn btn-primary" id="receipt-print">' + PM.icon('print', 16) + ' In hóa đơn</button>'
+    });
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    m.el.querySelector('#receipt-print').addEventListener('click', function () { PM.printSale(s.ma_hoa_don); });
+  }
+
+  /* ---------------- Lịch sử bán hàng ---------------- */
+
+  function renderHistory() {
+    var body = S.view.querySelector('#pos-body');
+    if (!body) return;
+    body.innerHTML = '<div class="card card-pad">' +
+      '<div class="toolbar">' +
+        '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="hs-q" placeholder="Tìm mã hóa đơn, khách hàng..." value="' + PM.h(S.salesQ) + '"></div>' +
+        '<select class="input input-sm" id="hs-status" style="width:auto"><option value="">Tất cả trạng thái</option><option value="HOAN_TAT">Hoàn tất</option><option value="HUY">Đã hủy</option></select>' +
+        '<div class="toolbar-spacer"></div>' +
+        '<button class="btn btn-soft btn-sm" id="hs-refresh">' + PM.icon('refresh', 15) + ' Làm mới</button>' +
+      '</div>' +
+      '<div id="hs-list">' + PM.loadingHtml() + '</div></div>';
+    var stSel = body.querySelector('#hs-status');
+    stSel.value = S.salesStatus;
+    stSel.addEventListener('change', function () { S.salesStatus = stSel.value; S.salesPage = 1; loadHistory(); });
+    var qInp = body.querySelector('#hs-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.salesQ = qInp.value.trim(); S.salesPage = 1; loadHistory(); }, 280));
+    body.querySelector('#hs-refresh').addEventListener('click', function () { loadHistory(); });
+    loadHistory();
+  }
+
+  function loadHistory() {
+    var listEl = document.getElementById('hs-list');
+    if (!listEl) return;
+    PM.call('sales.list', { q: S.salesQ, trang_thai: S.salesStatus, page: S.salesPage, pageSize: 15 }).then(function (data) {
+      S.sales = data.items;
+      renderHistoryList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được lịch sử', PM.errorMessage(e));
+    });
+  }
+
+  function renderHistoryList(listEl, data) {
+    if (!data.items.length) {
+      listEl.innerHTML = PM.emptyHtml('receipt', 'Chưa có hóa đơn', 'Các hóa đơn bán hàng sẽ hiển thị tại đây.');
+      return;
+    }
+    var isAdmin = PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin;
+    var payLabel = { TIEN_MAT: 'Tiền mặt', CHUYEN_KHOAN: 'Chuyển khoản', KHAC: 'Khác' };
+    var sum = data.summary || {};
+    var html = '<div class="summary-cards">' +
+      '<div class="sum-card"><div class="sc-label">Số hóa đơn</div><div class="sc-value">' + PM.num(sum.count) + '</div></div>' +
+      '<div class="sum-card"><div class="sc-label">Doanh thu</div><div class="sc-value">' + PM.money(sum.revenue) + '</div></div>' +
+      '<div class="sum-card"><div class="sc-label">Đã thu</div><div class="sc-value">' + PM.money(sum.collected) + '</div></div>' +
+      '<div class="sum-card"><div class="sc-label">Còn nợ</div><div class="sc-value">' + PM.money(sum.debt) + '</div></div>' +
+      '</div>' +
+      '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Mã hóa đơn</th><th>Ngày bán</th><th>Khách hàng</th><th>Phương thức</th><th class="num">Doanh thu</th><th class="num">Đã thu</th><th class="num">Còn nợ</th><th>Trạng thái</th><th></th>' +
+      '</tr></thead><tbody>' +
+      data.items.map(function (s) {
+        return '<tr class="' + (s.trang_thai === 'HUY' ? 'row-out' : '') + '">' +
+          '<td><span class="cell-main">' + PM.h(s.ma_hoa_don) + '</span></td>' +
+          '<td class="nowrap">' + PM.dateVn(s.ngay_ban) + '</td>' +
+          '<td>' + PM.h(s.ten_kh || 'Khách lẻ') + '</td>' +
+          '<td>' + PM.h(payLabel[s.phuong_thuc] || s.phuong_thuc) + '</td>' +
+          '<td class="num"><b>' + PM.money(s.tong_tien - s.giam_gia) + '</b></td>' +
+          '<td class="num">' + PM.money(s.thanh_toan) + '</td>' +
+          '<td class="num ' + (s.cong_no > 0 ? 'text-red' : '') + '">' + PM.money(s.cong_no) + '</td>' +
+          '<td>' + (s.trang_thai === 'HUY' ? '<span class="badge badge-red">Đã hủy</span>' : '<span class="badge badge-green">Hoàn tất</span>') + '</td>' +
+          '<td class="actions"><button class="btn btn-soft btn-sm" data-view="' + PM.h(s.ma_hoa_don) + '">' + PM.icon('eye', 14) + ' Xem</button>' +
+          (isAdmin && s.trang_thai !== 'HUY' ? '<button class="btn btn-danger-soft btn-sm" data-cancel="' + PM.h(s.ma_hoa_don) + '">Hủy</button>' : '') + '</td></tr>';
+      }).join('') + '</tbody></table></div>' +
+      PM.paginationHtml(data, 'hóa đơn');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.salesPage = p; loadHistory(); });
+    listEl.querySelectorAll('[data-view]').forEach(function (b) {
+      b.addEventListener('click', function () { PM.openSaleDetail(b.getAttribute('data-view')); });
+    });
+    listEl.querySelectorAll('[data-cancel]').forEach(function (b) {
+      b.addEventListener('click', function () { Pages.dashboard.cancelSaleFlow(b.getAttribute('data-cancel'), function () { loadHistory(); }); });
+    });
+  }
+
+  Pages.pos = {
+    render: render,
+    destroy: function () { toggleCart(false); }
+  };
+})();
+</script>

@@ -1,0 +1,42 @@
+CÔNG TY CỔ PHẦN TRUNG TÂM THƯƠNG MẠI LOTTE VIỆT NAM	ĐƠN VỊ BÁN HÀNG
+Địa chỉ (Address):Số 469, đường Nguyễn Hữu Thọ, Phường Tân	LOTTE MART PHÚ THỌ
+Hưng, TP. Hồ Chí Minh, Việt Nam	Địa chỉ (Address): Khối bệ 5 tầng tòa nhà số 01 thuộc dự án cao
+Điện thoại (Tel): (028) 3775 3232	Fax: (028) 3775 1575	ốc Everich, 968 đường 3 tháng 2, Phường Phú Thọ, TP.Hồ Chí
+Minh, Việt Nam
+Số tài khoản (Account No.): 90142437801 tại NH TNHH MTV
+Standard Charterd Việt Nam
+Mã số thuế (Tax code): 0304741634
+HÓA ĐƠN GIÁ TRỊ GIA TĂNG	Ký hiệu (Serial): 1C26MBB
+Số hoá đơn (No):863546
+(VAT INVOICE)
+Ngày/tháng/năm (date) 21/ 12/ 2026	Số tham khảo (Ref No.): 2612210020528
+Mã của cơ quan thuế: M1-26-AF2RB-24000863546
+Họ tên người mua hàng (Customer):
+Số căn cước công dân (ID card):	Số điện thoại (Tel):
+Mã đơn vị quan hệ ngân sách (Code No):
+Tên công ty (Company):HỘ KINH DOANH TRẦN THỤY THANH TÂM
+Địa chỉ (Address): 21G ĐƯỜNG LÂM VĂN BỀN , PHƯỜNG TÂN THUẬN , THÀNH PHỐ HỒ CHÍ MINH , VIỆT NAM
+Mã số thuế (Taxcode):	8674352098-001
+Hình thức thanh toán (Payment method): TM/CK	Số tài khoản (Account No):
+Thành tiền
+Số	Thuế
+STT	Tên hàng hóa/dịch vụ	ĐVT	Đơn giá	trước thuế	Tiền thuế	Thành tiền
+lượng	suất
+No	Description	Unit	Unit Price	Amount before	Tax amount	Total amount
+Quantity	Tax rate
+tax
+1	2	3	4	5	6=4x5	7	8=6x7	9=6+8
+1 ONL TUI NYLON	CAI	1	463	463	8%	37	500
+2 T.XANH C2 H.CHANH 455ML	CHAI	48	6.499,96	311.998	10%	31.199	343.197
+Tổng cộng KCT (Sub total amount None VAT) :
+Tổng cộng mức thuế 0% (Sub total amount 0%) :
+Tổng cộng mức thuế 5% (Sub total amount 5%) :
+Tổng cộng mức thuế 8% (Sub total amount 8%) :	463	37	500
+Tổng cộng mức thuế 10% (Sub total amount 10%) :	311.998	31.199	343.197
+Tổng cộng (Grand total amount):	312.461	31.236	343.697
+Số tiền viết bằng chữ (Total in words): Ba trăm bốn mươi ba nghìn sáu trăm chín mươi bảy đồng chẵn.
+Người mua hàng	Người bán hàng (Seller)
+(Ký, đóng dấu)	(Ký, ghi rõ họ tên)
+(Sign & full name)	(Sign & full name)
+Đơn vị cung cấp giải pháp hóa đơn điện tử: Ban Khách hàng Tổ chức Doanh nghiệp - Chi nhánh Tổng Công ty Dịch vụ Viễn thông, MST: 0106869738-004, Điện thoại: 18001261
+Quý khách hàng vui lòng tra cứu hóa đơn điện tử tại website: https://lottemart-nsg-tt78.vnpt-invoice.com.vn Mã tra cứu: 2612210020528

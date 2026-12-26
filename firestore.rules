@@ -1,0 +1,10 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Bản localhost dùng Firebase Admin SDK (bỏ qua rules); mở thoáng cho Emulator UI / kiểm thử cục bộ.
+    // Khi triển khai thật, siết lại theo Firebase Auth + phân quyền ADMIN/STAFF.
+    match /{document=**} {
+      allow read, write: if true;
+    }
+  }
+}

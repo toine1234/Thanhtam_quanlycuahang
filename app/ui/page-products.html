@@ -1,0 +1,420 @@
+<script>
+/* ==================================================================
+   Trang Sản phẩm & Danh mục
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = {
+    view: null, page: 1, pageSize: 15, q: '', cat: '', status: '', low: false, sort: 'ten_sp', dir: 'asc',
+    categories: [], suppliers: []
+  };
+
+  function isAdmin() { return !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin); }
+
+  function render(view, params) {
+    S.view = view;
+    if (params && params.low) S.low = true;
+    view.innerHTML =
+      '<div class="stat-grid mb-16" id="sp-summary"><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div></div>' +
+      '<div class="card card-pad">' +
+        '<div class="toolbar">' +
+          '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="sp-q" placeholder="Tìm theo tên hoặc mã sản phẩm..." value="' + PM.h(S.q) + '"></div>' +
+          '<select class="input input-sm" id="sp-cat" style="width:auto"><option value="">Tất cả danh mục</option></select>' +
+          '<select class="input input-sm" id="sp-status" style="width:auto">' +
+            '<option value="">Đang kinh doanh</option><option value="DANG_BAN">Đang bán</option><option value="NGUNG">Ngừng kinh doanh</option>' +
+          '</select>' +
+          '<label class="checkbox-row"><input type="checkbox" id="sp-low" ' + (S.low ? 'checked' : '') + '> Chỉ SP sắp hết</label>' +
+          '<button class="btn btn-ghost btn-sm" id="sp-clear">' + PM.icon('x', 14) + ' Xóa lọc</button>' +
+          '<div class="toolbar-spacer"></div>' +
+          '<button class="btn btn-outline" id="sp-cats">' + PM.icon('tag', 16) + ' Danh mục</button>' +
+          '<button class="btn btn-primary" id="sp-add">' + PM.icon('plus', 17) + ' Thêm sản phẩm</button>' +
+        '</div>' +
+        '<div id="sp-list">' + PM.loadingHtml('Đang tải sản phẩm...') + '</div>' +
+      '</div>';
+
+    view.querySelector('#sp-add').addEventListener('click', function () { openForm(null); });
+    view.querySelector('#sp-cats').addEventListener('click', openCategories);
+    view.querySelector('#sp-clear').addEventListener('click', function () {
+      S.q = ''; S.cat = ''; S.status = ''; S.low = false; S.page = 1;
+      view.querySelector('#sp-q').value = ''; view.querySelector('#sp-cat').value = ''; view.querySelector('#sp-status').value = '';
+      view.querySelector('#sp-low').checked = false;
+      loadList();
+    });
+    var qInp = view.querySelector('#sp-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.q = qInp.value.trim(); S.page = 1; loadList(); }, 300));
+    var catSel = view.querySelector('#sp-cat');
+    catSel.addEventListener('change', function () { S.cat = catSel.value; S.page = 1; loadList(); });
+    var stSel = view.querySelector('#sp-status'); stSel.value = S.status;
+    stSel.addEventListener('change', function () { S.status = stSel.value; S.page = 1; loadList(); });
+    var lowChk = view.querySelector('#sp-low');
+    lowChk.addEventListener('change', function () { S.low = lowChk.checked; S.page = 1; loadList(); });
+
+    loadMeta().then(function () { loadList(); });
+  }
+
+  function loadMeta() {
+    return Promise.all([PM.call('categories.list', { includeHidden: 1 }), PM.fetchAll('suppliers.list', { includeHidden: 1 })]).then(function (r) {
+      S.categories = r[0].items || [];
+      S.suppliers = r[1] || [];
+      var sel = document.getElementById('sp-cat');
+      if (sel) {
+        sel.innerHTML = '<option value="">Tất cả danh mục</option>' + S.categories.filter(function (c) { return c.trang_thai !== 'NGUNG'; }).map(function (c) {
+          return '<option value="' + PM.h(c.ma_danh_muc) + '" ' + (S.cat === c.ma_danh_muc ? 'selected' : '') + '>' + PM.h(c.ten_danh_muc) + '</option>';
+        }).join('');
+      }
+    }).catch(function () {});
+  }
+
+  function loadList() {
+    var listEl = document.getElementById('sp-list');
+    if (!listEl) return;
+    PM.call('products.list', { q: S.q, ma_danh_muc: S.cat, trang_thai: S.status, sap_het: S.low ? 1 : 0, sort: S.sort, dir: S.dir, page: S.page, pageSize: S.pageSize }).then(function (data) {
+      renderSummary(data.summary);
+      renderList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được sản phẩm', PM.errorMessage(e));
+    });
+  }
+
+  function renderSummary(s) {
+    var el = document.getElementById('sp-summary');
+    if (!el || !s) return;
+    el.innerHTML =
+      '<div class="kpi pink"><div class="kpi-icon">' + PM.icon('box', 20) + '</div><div class="kpi-body"><div class="kpi-label">Sản phẩm</div><div class="kpi-value">' + PM.num(s.totalProducts) + '</div><div class="kpi-sub">Theo bộ lọc hiện tại</div></div></div>' +
+      '<div class="kpi blue"><div class="kpi-icon">' + PM.icon('layers', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng tồn kho</div><div class="kpi-value">' + PM.num(s.totalStock) + '</div><div class="kpi-sub">Tất cả sản phẩm</div></div></div>' +
+      '<div class="kpi green"><div class="kpi-icon">' + PM.icon('coins', 20) + '</div><div class="kpi-body"><div class="kpi-label">Giá trị tồn kho</div><div class="kpi-value">' + PM.money(s.totalValue) + '</div><div class="kpi-sub">Theo giá nhập gần nhất</div></div></div>' +
+      '<div class="kpi amber"><div class="kpi-icon">' + PM.icon('alert', 20) + '</div><div class="kpi-body"><div class="kpi-label">Sắp hết / hết hàng</div><div class="kpi-value">' + PM.num(s.lowStock) + '</div><div class="kpi-sub">Cần nhập thêm hàng</div></div></div>';
+  }
+
+  function sortBtn(key, label, cls) {
+    var arrow = S.sort === key ? (S.dir === 'asc' ? ' ▲' : ' ▼') : '';
+    return '<th class="' + (cls || '') + '" style="cursor:pointer" data-sort="' + key + '">' + label + arrow + '</th>';
+  }
+
+  function renderList(listEl, data) {
+    if (!data.items.length) {
+      listEl.innerHTML = PM.emptyHtml('box', 'Không tìm thấy sản phẩm', 'Thử thay đổi bộ lọc hoặc thêm sản phẩm mới.') +
+        '<div class="text-center"><button class="btn btn-primary" id="sp-empty-add">' + PM.icon('plus', 16) + ' Thêm sản phẩm</button></div>';
+      var b = listEl.querySelector('#sp-empty-add');
+      if (b) b.addEventListener('click', function () { openForm(null); });
+      return;
+    }
+    var admin = isAdmin();
+    var html = '<div class="table-wrap"><table class="table"><thead><tr>' +
+      sortBtn('ten_sp', 'Sản phẩm') +
+      sortBtn('gia_ban', 'Giá vốn / Giá bán', 'num') +
+      sortBtn('ton_kho', 'Tồn kho', 'num') +
+      '<th>Trạng thái</th><th></th></tr></thead><tbody>' +
+      data.items.map(function (p) {
+        return '<tr class="' + (p.trang_thai === 'NGUNG' ? 'row-out' : '') + '">' +
+          '<td><span class="cell-main">' + PM.h(p.ten_sp) + '</span><div class="cell-sub">' + PM.h(p.ma_sp) + ' · ' + PM.h(p.ten_danh_muc || 'Chưa phân loại') + ' · ' + PM.h(p.don_vi_tinh) + '</div></td>' +
+          '<td class="num"><span class="cell-main">' + PM.money(p.gia_ban) + '</span><div class="cell-sub">Vốn ' + PM.money(p.gia_nhap) + ' · Lãi ' + PM.money(p.lai_gop) + '</div></td>' +
+          '<td class="num"><span class="cell-main">' + PM.num(p.ton_kho) + ' ' + PM.h(p.don_vi_tinh) + '</span><div class="cell-sub">Tối thiểu ' + PM.num(p.ton_toi_thieu) + ' · ' + PM.money(p.gia_tri_ton) + '</div></td>' +
+          '<td>' + PM.stockBadge(p.trang_thai_ton) + (p.trang_thai === 'NGUNG' ? '<div class="mt-4"><span class="badge badge-gray">Ngừng kinh doanh</span></div>' : '') + '</td>' +
+          '<td class="actions">' +
+            '<button class="btn btn-soft btn-sm" data-edit="' + PM.h(p.ma_sp) + '">' + PM.icon('edit', 14) + ' Sửa</button>' +
+            (admin ? '<button class="btn btn-outline btn-sm btn-icon" data-more="' + PM.h(p.ma_sp) + '" title="Thêm thao tác" aria-label="Thêm thao tác">' + PM.icon('settings', 14) + '</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'sản phẩm');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.page = p; loadList(); });
+    listEl.querySelectorAll('[data-sort]').forEach(function (th) {
+      th.addEventListener('click', function () {
+        var key = th.getAttribute('data-sort');
+        if (S.sort === key) S.dir = S.dir === 'asc' ? 'desc' : 'asc'; else { S.sort = key; S.dir = key === 'ten_sp' ? 'asc' : 'desc'; }
+        loadList();
+      });
+    });
+    listEl.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = data.items.filter(function (x) { return x.ma_sp === b.getAttribute('data-edit'); })[0];
+        openForm(p);
+      });
+    });
+    listEl.querySelectorAll('[data-more]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = data.items.filter(function (x) { return x.ma_sp === b.getAttribute('data-more'); })[0];
+        if (p) openProductActions(p);
+      });
+    });
+  }
+
+  function openProductActions(p) {
+    var stopped = p.trang_thai === 'NGUNG';
+    var m = PM.openModal({
+      size: 'sm', title: p.ten_sp, icon: 'box',
+      body: '<div class="meta-row"><span class="mr-label">Mã sản phẩm</span><span class="mr-value">' + PM.h(p.ma_sp) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Tồn kho hiện tại</span><span class="mr-value">' + PM.num(p.ton_kho) + ' ' + PM.h(p.don_vi_tinh) + '</span></div>' +
+        '<div class="flex mt-12" style="flex-direction:column;gap:8px">' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="edit">' + PM.icon('edit', 16) + ' Sửa thông tin</button>' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="ledger">' + PM.icon('list', 16) + ' Xem lịch sử kho</button>' +
+        (stopped
+          ? '<button type="button" class="btn btn-soft btn-block" data-act="restore">' + PM.icon('refresh', 16) + ' Cho kinh doanh lại</button>'
+          : '<button type="button" class="btn btn-soft btn-block" data-act="stop">' + PM.icon('power', 16) + ' Ngừng kinh doanh</button>') +
+        '<button type="button" class="btn btn-danger-soft btn-block" data-act="delete">' + PM.icon('trash', 16) + ' Xóa sản phẩm</button>' +
+        '</div>' +
+        '<div class="alert-box alert-info mt-12">' + PM.icon('info', 16) + '<div>Sản phẩm đã phát sinh giao dịch không thể xóa — hãy dùng "Ngừng kinh doanh" để giữ lịch sử.</div></div>'
+    });
+    m.body.querySelectorAll('[data-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-act');
+        m.close();
+        if (act === 'edit') openForm(p);
+        else if (act === 'ledger') PM.navigate('inventory?ma_sp=' + encodeURIComponent(p.ma_sp) + '&tab=ledger');
+        else if (act === 'stop') setStatus(p, 'NGUNG');
+        else if (act === 'restore') setStatus(p, 'DANG_BAN');
+        else if (act === 'delete') deleteFlow(p);
+      });
+    });
+  }
+
+  function setStatus(p, status) {
+    var stopping = status === 'NGUNG';
+    PM.confirmDialog({
+      title: stopping ? 'Ngừng kinh doanh sản phẩm?' : 'Cho sản phẩm kinh doanh lại?',
+      icon: stopping ? 'power' : 'refresh', danger: stopping,
+      okText: stopping ? 'Ngừng kinh doanh' : 'Kinh doanh lại',
+      message: stopping
+        ? 'Sản phẩm <b>' + PM.h(p.ten_sp) + '</b> sẽ không hiện khi bán hàng và không tính vào danh sách đang bán. Lịch sử bán/nhập và tồn kho vẫn được giữ nguyên.'
+        : 'Sản phẩm <b>' + PM.h(p.ten_sp) + '</b> sẽ hiện lại trong màn hình bán hàng.'
+    }).then(function (ok) {
+      if (!ok) return;
+      PM.call('products.status', { ma_sp: p.ma_sp, trang_thai: status }).then(function () {
+        PM.toast(stopping ? 'Đã ngừng kinh doanh sản phẩm.' : 'Đã cho sản phẩm kinh doanh lại.');
+        PM.refreshBoot(); loadList();
+      }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+    });
+  }
+
+  function deleteFlow(p) {
+    PM.confirmDialog({
+      title: 'Xóa sản phẩm?', danger: true, okText: 'Xóa vĩnh viễn', icon: 'trash',
+      message: 'Sản phẩm <b>' + PM.h(p.ten_sp) + '</b> (' + PM.h(p.ma_sp) + ') sẽ bị xóa khỏi danh mục.<br><br>Chỉ xóa được khi sản phẩm <b>chưa từng</b> phát sinh phiếu nhập hoặc hóa đơn bán. Nếu đã có giao dịch, hãy dùng "Ngừng kinh doanh".'
+    }).then(function (ok) {
+      if (!ok) return;
+      PM.call('products.delete', { ma_sp: p.ma_sp }).then(function () {
+        PM.toast('Đã xóa sản phẩm ' + p.ten_sp + '.');
+        PM.refreshBoot(); loadList();
+      }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error', 6500); });
+    });
+  }
+
+  /* ---------------- Form thêm / sửa sản phẩm ---------------- */
+
+  function openForm(p) {
+    var editing = !!p;
+    var cats = S.categories.filter(function (c) { return c.trang_thai !== 'NGUNG'; });
+    var defaultMin = (PM.state.boot && PM.state.boot.settings && PM.state.boot.settings.tonToiThieuMacDinh) || 5;
+    var m = PM.openModal({
+      size: 'md', title: editing ? 'Sửa sản phẩm ' + p.ma_sp : 'Thêm sản phẩm mới', icon: 'box',
+      body: '<div class="form-grid">' +
+        '<div class="field span-all"><label>Tên sản phẩm <span class="req">*</span></label><input class="input" id="pf-ten" value="' + PM.escAttr(editing ? p.ten_sp : '') + '" placeholder="Ví dụ: Nước ngọt Coca Cola lon 330ml">' +
+          (editing ? '' : '<div class="hint">Nếu trùng / gần trùng tên sản phẩm đã có (khác dấu, hoa thường, cách ghi...), hệ thống sẽ tự cộng dồn tồn kho vào sản phẩm đó thay vì tạo trùng.</div><div id="pf-match"></div>') +
+        '</div>' +
+        '<div class="field"><label>Danh mục</label><select class="input" id="pf-cat"><option value="">— Chưa phân loại —</option>' +
+          cats.map(function (c) { return '<option value="' + PM.h(c.ma_danh_muc) + '" ' + (editing && p.ma_danh_muc === c.ma_danh_muc ? 'selected' : '') + '>' + PM.h(c.ten_danh_muc) + '</option>'; }).join('') + '</select></div>' +
+        '<div class="field"><label>Đơn vị tính <span class="req">*</span></label><input class="input" id="pf-dvt" value="' + PM.escAttr(editing ? p.don_vi_tinh : 'Cái') + '" placeholder="Chai, lon, gói, kg..."></div>' +
+        '<div class="field"><label>Giá nhập gần nhất (đ)</label><input type="number" min="0" step="500" class="input" id="pf-gianhap" value="' + (editing ? p.gia_nhap : '') + '" placeholder="0"><div class="hint">Tự cập nhật khi nhập hàng</div></div>' +
+        '<div class="field"><label>Giá bán (đ) <span class="req">*</span></label><input type="number" min="0" step="500" class="input" id="pf-giaban" value="' + (editing ? p.gia_ban : '') + '" placeholder="0"></div>' +
+        (editing
+          ? '<div class="field"><label>Tồn kho hiện tại</label><input class="input" value="' + PM.num(p.ton_kho) + ' ' + PM.h(p.don_vi_tinh) + '" disabled><div class="hint">Thay đổi tồn kho tại mục Kho hàng hoặc Nhập hàng</div></div>'
+          : '<div class="field"><label>Tồn kho ban đầu</label><input type="number" min="0" step="1" class="input" id="pf-ton" value="0"><div class="hint">Sẽ được ghi nhận vào lịch sử kho</div></div>') +
+        '<div class="field"><label>Tồn kho tối thiểu (cảnh báo sắp hết)</label><input type="number" min="0" step="1" class="input" id="pf-toithieu" value="' + (editing ? p.ton_toi_thieu : defaultMin) + '"></div>' +
+        '<div class="field"><label>Nhà cung cấp chính</label><select class="input" id="pf-ncc"><option value="">— Không chọn —</option>' +
+          S.suppliers.filter(function (s) { return s.trang_thai !== 'NGUNG'; }).map(function (s) { return '<option value="' + PM.h(s.ma_ncc) + '" ' + (editing && p.ma_ncc === s.ma_ncc ? 'selected' : '') + '>' + PM.h(s.ten_ncc) + '</option>'; }).join('') + '</select></div>' +
+        (editing ? '<div class="field"><label>Trạng thái</label><select class="input" id="pf-status"><option value="DANG_BAN" ' + (p.trang_thai === 'DANG_BAN' ? 'selected' : '') + '>Đang kinh doanh</option><option value="NGUNG" ' + (p.trang_thai === 'NGUNG' ? 'selected' : '') + '>Ngừng kinh doanh</option></select></div>' : '') +
+        '<div class="field span-all"><label>Ghi chú</label><input class="input" id="pf-ghichu" value="' + PM.escAttr(editing ? p.ghi_chu || '' : '') + '" placeholder="Không bắt buộc"></div>' +
+        '</div>' +
+        '<div id="pf-alert" class="mt-12"></div>',
+      footer: '<button type="button" class="btn btn-outline" data-close>Hủy</button>' +
+        '<button type="button" class="btn btn-primary" id="pf-save">' + PM.icon('save', 16) + ' ' + (editing ? 'Lưu thay đổi' : 'Thêm sản phẩm') + '</button>'
+    });
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    setTimeout(function () { var i = m.el.querySelector('#pf-ten'); if (i) i.focus(); }, 80);
+
+    var forceNew = false;
+    var matchBox = m.el.querySelector('#pf-match');
+    function renderMatch(res, rawName) {
+      if (!matchBox) return;
+      if (res && res.found) {
+        var mp = res.product;
+        var ton = Math.max(0, Math.round(Number(m.el.querySelector('#pf-ton').value) || 0));
+        matchBox.innerHTML = '<div class="alert-box alert-warning" style="margin-top:8px">' + PM.icon('info', 16) +
+          '<div style="flex:1"><div>Trùng với <b>' + PM.h(mp.ma_sp) + ' – ' + PM.h(mp.ten_sp) + '</b> (tồn hiện tại ' + PM.num(mp.ton_kho) + ' ' + PM.h(mp.don_vi_tinh || '') + ').' +
+          (ton > 0 ? ' Khi lưu, <b>' + PM.num(ton) + '</b> sẽ được cộng dồn vào tồn kho sản phẩm này.' : ' Khi lưu sẽ dùng lại sản phẩm này, không tạo dòng trùng.') + '</div>' +
+          '<label class="checkbox-row mt-4"><input type="checkbox" id="pf-force-new" ' + (forceNew ? 'checked' : '') + '> Vẫn tạo sản phẩm mới riêng (không gộp)</label></div></div>';
+        var cb = matchBox.querySelector('#pf-force-new');
+        if (cb) cb.addEventListener('change', function () {
+          forceNew = cb.checked;
+          if (forceNew) {
+            matchBox.innerHTML = '<div class="small muted" style="margin-top:6px">Sẽ tạo sản phẩm mới riêng, không cộng dồn vào sản phẩm trùng tên. <button type="button" class="btn btn-ghost btn-sm" id="pf-undo-force">Gộp lại</button></div>';
+            var undo = matchBox.querySelector('#pf-undo-force');
+            if (undo) undo.addEventListener('click', function () { forceNew = false; renderMatch(res, rawName); });
+          } else {
+            renderMatch(res, rawName);
+          }
+        });
+      } else if (rawName) {
+        matchBox.innerHTML = '';
+      } else {
+        matchBox.innerHTML = '';
+      }
+    }
+    if (!editing) {
+      var tenInp = m.el.querySelector('#pf-ten');
+      var matchSeq = 0;
+      var checkMatch = PM.debounce(function () {
+        var raw = tenInp.value.trim();
+        if (!raw) { forceNew = false; renderMatch(null, ''); return; }
+        var seq = ++matchSeq;
+        PM.call('products.findMatch', { ten_sp: raw }).then(function (res) {
+          if (seq !== matchSeq) return;
+          renderMatch(res, raw);
+        }).catch(function () { /* bỏ qua lỗi gợi ý */ });
+      }, 350);
+      tenInp.addEventListener('input', function () { forceNew = false; checkMatch(); });
+      var tonInp = m.el.querySelector('#pf-ton');
+      if (tonInp) tonInp.addEventListener('input', function () {
+        if (!forceNew && tenInp.value.trim()) checkMatch();
+      });
+    }
+
+    function save() {
+      var ten = m.el.querySelector('#pf-ten').value.trim();
+      var giaBan = Number(m.el.querySelector('#pf-giaban').value) || 0;
+      if (!ten) { PM.toast('Vui lòng nhập tên sản phẩm.', 'warning'); m.el.querySelector('#pf-ten').focus(); return; }
+      if (giaBan <= 0) { PM.toast('Giá bán phải lớn hơn 0.', 'warning'); m.el.querySelector('#pf-giaban').focus(); return; }
+      var payload = {
+        ma_sp: editing ? p.ma_sp : '',
+        ten_sp: ten,
+        ma_danh_muc: m.el.querySelector('#pf-cat').value,
+        don_vi_tinh: m.el.querySelector('#pf-dvt').value.trim() || 'Cái',
+        gia_nhap: Number(m.el.querySelector('#pf-gianhap').value) || 0,
+        gia_ban: giaBan,
+        ton_toi_thieu: Number(m.el.querySelector('#pf-toithieu').value) || 0,
+        ma_ncc: m.el.querySelector('#pf-ncc').value,
+        ghi_chu: m.el.querySelector('#pf-ghichu').value.trim()
+      };
+      if (editing) payload.trang_thai = m.el.querySelector('#pf-status').value;
+      else {
+        payload.ton_kho = Math.max(0, Math.round(Number(m.el.querySelector('#pf-ton').value) || 0));
+        if (forceNew) payload.tao_moi_rieng = true;
+      }
+      var btn = m.el.querySelector('#pf-save');
+      PM.setBtnLoading(btn, true);
+      PM.call('products.save', payload).then(function (saved) {
+        PM.setBtnLoading(btn, false);
+        if (saved.merged) {
+          var msg = 'Trùng với sản phẩm ' + saved.ma_sp + ' – ' + saved.ten_sp + '. ';
+          if (saved.added_stock > 0) msg += 'Đã cộng dồn ' + PM.num(saved.added_stock) + ' vào tồn kho (tồn mới: ' + PM.num(saved.ton_kho) + ').';
+          else msg += 'Không tạo sản phẩm trùng.';
+          PM.toast(msg, 'success', 7500);
+        } else {
+          PM.toast(editing ? 'Đã cập nhật sản phẩm ' + saved.ten_sp + '.' : 'Đã thêm sản phẩm ' + saved.ten_sp + ' (' + saved.ma_sp + ').');
+        }
+        m.close();
+        PM.refreshBoot(); loadMeta(); loadList();
+      }).catch(function (e) {
+        PM.setBtnLoading(btn, false);
+        m.el.querySelector('#pf-alert').innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+      });
+    }
+    m.el.querySelector('#pf-save').addEventListener('click', save);
+    m.el.querySelectorAll('input').forEach(function (inp) {
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+    });
+  }
+
+  /* ---------------- Quản lý danh mục ---------------- */
+
+  function openCategories() {
+    var m = PM.openModal({ size: 'lg', title: 'Quản lý danh mục sản phẩm', icon: 'tag', body: PM.loadingHtml(), footer: false });
+    function load() {
+      PM.call('categories.list', { includeHidden: 1 }).then(function (r) {
+        S.categories = r.items || [];
+        draw();
+      }).catch(function (e) { m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>'; });
+    }
+    function draw() {
+      var admin = isAdmin();
+      m.body.innerHTML = '<div class="alert-box alert-info mb-12">' + PM.icon('info', 16) + '<div>Danh mục giúp sắp xếp sản phẩm và xem doanh thu theo nhóm. Danh mục đang có sản phẩm sẽ không xóa được.</div></div>' +
+        '<div class="table-wrap mb-12"><table class="table table-compact"><thead><tr><th>Mã</th><th>Tên danh mục</th><th>Mô tả</th><th class="num">Sản phẩm</th><th>Trạng thái</th><th></th></tr></thead><tbody>' +
+        S.categories.map(function (c) {
+          return '<tr class="' + (c.trang_thai === 'NGUNG' ? 'row-out' : '') + '"><td><b>' + PM.h(c.ma_danh_muc) + '</b></td><td>' + PM.h(c.ten_danh_muc) + '</td><td class="small muted">' + PM.h(c.mo_ta || '—') + '</td>' +
+            '<td class="num">' + PM.num(c.so_san_pham) + '</td><td>' + (c.trang_thai === 'NGUNG' ? '<span class="badge badge-gray">Ngừng</span>' : '<span class="badge badge-green">Hoạt động</span>') + '</td>' +
+            '<td class="actions"><button class="btn btn-soft btn-sm" data-cedit="' + PM.h(c.ma_danh_muc) + '">' + PM.icon('edit', 13) + '</button>' +
+            (admin ? '<button class="btn btn-danger-soft btn-sm btn-icon" data-cdel="' + PM.h(c.ma_danh_muc) + '" title="Xóa danh mục">' + PM.icon('trash', 13) + '</button>' : '') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="card card-pad" style="background:#FFF8FB;box-shadow:none;border:1px dashed var(--pink)">' +
+          '<div class="small strong mb-8" id="cat-form-title">Thêm danh mục mới</div>' +
+          '<div class="form-grid cols-3">' +
+            '<input type="hidden" id="cf-ma">' +
+            '<div class="field"><label>Tên danh mục <span class="req">*</span></label><input class="input" id="cf-ten" placeholder="Ví dụ: Đồ uống"></div>' +
+            '<div class="field"><label>Mô tả</label><input class="input" id="cf-mota" placeholder="Không bắt buộc"></div>' +
+            '<div class="field"><label>Thứ tự hiển thị</label><input type="number" class="input" id="cf-thutu" value="10"></div>' +
+          '</div>' +
+          '<div class="flex gap-8 mt-12"><button class="btn btn-primary btn-sm" id="cf-save">' + PM.icon('save', 15) + ' Lưu danh mục</button>' +
+          '<button class="btn btn-ghost btn-sm hidden" id="cf-reset">Hủy sửa</button></div>' +
+        '</div>';
+      if (!m.foot) {
+        m.foot = document.createElement('div');
+        m.foot.className = 'modal-foot';
+        m.foot.innerHTML = '<button type="button" class="btn btn-outline" id="cat-close">Đóng</button>';
+        m.el.querySelector('.modal').appendChild(m.foot);
+        m.foot.querySelector('#cat-close').addEventListener('click', function () { m.close(); PM.refreshBoot(); loadMeta(); loadList(); });
+      }
+
+      function resetForm() {
+        m.body.querySelector('#cf-ma').value = ''; m.body.querySelector('#cf-ten').value = ''; m.body.querySelector('#cf-mota').value = ''; m.body.querySelector('#cf-thutu').value = 10;
+        m.body.querySelector('#cat-form-title').textContent = 'Thêm danh mục mới';
+        m.body.querySelector('#cf-reset').classList.add('hidden');
+      }
+      m.body.querySelector('#cf-reset').addEventListener('click', resetForm);
+      m.body.querySelector('#cf-save').addEventListener('click', function () {
+        var btn = this;
+        var ten = m.body.querySelector('#cf-ten').value.trim();
+        if (!ten) { PM.toast('Vui lòng nhập tên danh mục.', 'warning'); return; }
+        PM.setBtnLoading(btn, true);
+        PM.call('categories.save', { ma_danh_muc: m.body.querySelector('#cf-ma').value, ten_danh_muc: ten, mo_ta: m.body.querySelector('#cf-mota').value.trim(), thu_tu: Number(m.body.querySelector('#cf-thutu').value) || 10 })
+          .then(function () { PM.setBtnLoading(btn, false); PM.toast('Đã lưu danh mục.'); resetForm(); load(); loadMeta(); })
+          .catch(function (e) { PM.setBtnLoading(btn, false); PM.toast(PM.errorMessage(e), 'error'); });
+      });
+      m.body.querySelectorAll('[data-cedit]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var c = S.categories.filter(function (x) { return x.ma_danh_muc === b.getAttribute('data-cedit'); })[0];
+          if (!c) return;
+          m.body.querySelector('#cf-ma').value = c.ma_danh_muc;
+          m.body.querySelector('#cf-ten').value = c.ten_danh_muc;
+          m.body.querySelector('#cf-mota').value = c.mo_ta || '';
+          m.body.querySelector('#cf-thutu').value = c.thu_tu || 10;
+          m.body.querySelector('#cat-form-title').textContent = 'Sửa danh mục ' + c.ma_danh_muc;
+          m.body.querySelector('#cf-reset').classList.remove('hidden');
+          m.body.querySelector('#cf-ten').focus();
+        });
+      });
+      m.body.querySelectorAll('[data-cdel]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var c = S.categories.filter(function (x) { return x.ma_danh_muc === b.getAttribute('data-cdel'); })[0];
+          if (!c) return;
+          PM.confirmDialog({ title: 'Xóa danh mục ' + c.ten_danh_muc + '?', danger: true, okText: 'Xóa danh mục', message: 'Chỉ xóa được danh mục chưa có sản phẩm nào.' }).then(function (ok) {
+            if (!ok) return;
+            PM.call('categories.delete', { ma_danh_muc: c.ma_danh_muc }).then(function () {
+              PM.toast('Đã xóa danh mục.'); load(); loadMeta();
+            }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error', 5500); });
+          });
+        });
+      });
+    }
+    load();
+  }
+
+  Pages.products = {
+    render: render,
+    destroy: function () {},
+    openForm: openForm,
+    openCategories: openCategories
+  };
+})();
+</script>

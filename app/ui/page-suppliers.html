@@ -1,0 +1,229 @@
+<script>
+/* ==================================================================
+   Trang Nhà cung cấp
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = { view: null, page: 1, pageSize: 15, q: '', includeHidden: false };
+
+  function isAdmin() { return !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin); }
+
+  function render(view) {
+    S.view = view;
+    view.innerHTML =
+      '<div class="stat-grid cols-3 mb-16" id="ncc-summary"><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div></div>' +
+      '<div class="card card-pad">' +
+        '<div class="toolbar">' +
+          '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="ncc-q" placeholder="Tìm tên, điện thoại, mã số thuế..." value="' + PM.h(S.q) + '"></div>' +
+          '<label class="checkbox-row"><input type="checkbox" id="ncc-hidden" ' + (S.includeHidden ? 'checked' : '') + '> Hiện cả ngừng hợp tác</label>' +
+          '<div class="toolbar-spacer"></div>' +
+          '<button class="btn btn-primary" id="ncc-add">' + PM.icon('plus', 17) + ' Thêm nhà cung cấp</button>' +
+        '</div>' +
+        '<div id="ncc-list">' + PM.loadingHtml('Đang tải nhà cung cấp...') + '</div>' +
+      '</div>';
+    view.querySelector('#ncc-add').addEventListener('click', function () { openForm(null); });
+    var qInp = view.querySelector('#ncc-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.q = qInp.value.trim(); S.page = 1; loadList(); }, 300));
+    var chk = view.querySelector('#ncc-hidden');
+    chk.addEventListener('change', function () { S.includeHidden = chk.checked; S.page = 1; loadList(); });
+    loadList();
+  }
+
+  function loadList() {
+    var listEl = document.getElementById('ncc-list');
+    if (!listEl) return;
+    PM.call('suppliers.list', { q: S.q, includeHidden: S.includeHidden ? 1 : 0, page: S.page, pageSize: S.pageSize }).then(function (data) {
+      renderSummary(data);
+      renderList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được nhà cung cấp', PM.errorMessage(e));
+    });
+  }
+
+  function renderSummary(data) {
+    var el = document.getElementById('ncc-summary');
+    if (!el) return;
+    var s = data.summary || {};
+    var totalBuy = (data.items || []).reduce(function (a, i) { return a + (i.tong_tien_nhap || 0); }, 0);
+    el.innerHTML =
+      '<div class="kpi pink"><div class="kpi-icon">' + PM.icon('users', 20) + '</div><div class="kpi-body"><div class="kpi-label">Nhà cung cấp</div><div class="kpi-value">' + PM.num(s.total) + '</div><div class="kpi-sub">Theo bộ lọc hiện tại</div></div></div>' +
+      '<div class="kpi amber"><div class="kpi-icon">' + PM.icon('bank', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng công nợ cần trả</div><div class="kpi-value">' + PM.money(s.debt) + '</div><div class="kpi-sub">Còn nợ các nhà cung cấp</div></div></div>' +
+      '<div class="kpi blue"><div class="kpi-icon">' + PM.icon('coins', 20) + '</div><div class="kpi-body"><div class="kpi-label">Giá trị nhập (trang này)</div><div class="kpi-value">' + PM.money(totalBuy) + '</div><div class="kpi-sub">Tổng tiền đã nhập hàng</div></div></div>';
+  }
+
+  function renderList(listEl, data) {
+    if (!data.items.length) {
+      listEl.innerHTML = PM.emptyHtml('users', 'Chưa có nhà cung cấp', 'Thêm nhà cung cấp để theo dõi lịch sử nhập hàng và công nợ.') +
+        '<div class="text-center"><button class="btn btn-primary" id="ncc-empty-add">' + PM.icon('plus', 16) + ' Thêm nhà cung cấp</button></div>';
+      var eb = listEl.querySelector('#ncc-empty-add');
+      if (eb) eb.addEventListener('click', function () { openForm(null); });
+      return;
+    }
+    var admin = isAdmin();
+    var html = '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Nhà cung cấp</th><th>Liên hệ</th><th>Mã số thuế</th><th class="num">Số phiếu nhập</th><th class="num">Tổng tiền nhập</th><th class="num">Công nợ</th><th>Trạng thái</th><th></th>' +
+      '</tr></thead><tbody>' +
+      data.items.map(function (s) {
+        return '<tr class="' + (s.trang_thai === 'NGUNG' ? 'row-out' : '') + '">' +
+          '<td><span class="cell-main">' + PM.h(s.ten_ncc) + '</span><div class="cell-sub">' + PM.h(s.ma_ncc) + (s.nguoi_lien_he ? ' · ' + PM.h(s.nguoi_lien_he) : '') + '</div></td>' +
+          '<td>' + PM.h(s.dien_thoai || '—') + '<div class="cell-sub">' + PM.h(s.dia_chi || '') + '</div></td>' +
+          '<td>' + PM.h(s.ma_so_thue || '—') + '</td>' +
+          '<td class="num">' + PM.num(s.so_phieu_nhap) + '</td>' +
+          '<td class="num"><b>' + PM.money(s.tong_tien_nhap) + '</b></td>' +
+          '<td class="num ' + (s.cong_no > 0 ? 'text-red' : '') + '"><b>' + PM.money(s.cong_no) + '</b></td>' +
+          '<td>' + (s.trang_thai === 'NGUNG' ? '<span class="badge badge-gray">Ngừng hợp tác</span>' : '<span class="badge badge-green">Đang hợp tác</span>') + '</td>' +
+          '<td class="actions"><button class="btn btn-soft btn-sm" data-detail="' + PM.h(s.ma_ncc) + '">' + PM.icon('eye', 14) + ' Chi tiết</button>' +
+          '<button class="btn btn-outline btn-sm btn-icon" data-edit="' + PM.h(s.ma_ncc) + '" title="Sửa" aria-label="Sửa">' + PM.icon('edit', 14) + '</button>' +
+          (admin ? '<button class="btn btn-outline btn-sm btn-icon" data-more="' + PM.h(s.ma_ncc) + '" title="Thêm thao tác" aria-label="Thêm thao tác">' + PM.icon('settings', 14) + '</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'nhà cung cấp');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.page = p; loadList(); });
+    listEl.querySelectorAll('[data-detail]').forEach(function (b) { b.addEventListener('click', function () { openDetail(b.getAttribute('data-detail')); }); });
+    listEl.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var s = data.items.filter(function (x) { return x.ma_ncc === b.getAttribute('data-edit'); })[0];
+        if (s) openForm(s);
+      });
+    });
+    listEl.querySelectorAll('[data-more]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var s = data.items.filter(function (x) { return x.ma_ncc === b.getAttribute('data-more'); })[0];
+        if (s) openActions(s);
+      });
+    });
+  }
+
+  function openActions(s) {
+    var stopped = s.trang_thai === 'NGUNG';
+    var m = PM.openModal({
+      size: 'sm', title: s.ten_ncc, icon: 'users',
+      body: '<div class="meta-row"><span class="mr-label">Mã NCC</span><span class="mr-value">' + PM.h(s.ma_ncc) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Công nợ hiện tại</span><span class="mr-value ' + (s.cong_no > 0 ? 'text-red' : '') + '">' + PM.money(s.cong_no) + '</span></div>' +
+        '<div class="flex mt-12" style="flex-direction:column;gap:8px">' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="edit">' + PM.icon('edit', 16) + ' Sửa thông tin</button>' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="detail">' + PM.icon('eye', 16) + ' Xem lịch sử nhập hàng</button>' +
+        (stopped
+          ? '<button type="button" class="btn btn-soft btn-block" data-act="restore">' + PM.icon('refresh', 16) + ' Hợp tác trở lại</button>'
+          : '<button type="button" class="btn btn-soft btn-block" data-act="stop">' + PM.icon('power', 16) + ' Ngừng hợp tác</button>') +
+        '<button type="button" class="btn btn-danger-soft btn-block" data-act="delete">' + PM.icon('trash', 16) + ' Xóa nhà cung cấp</button>' +
+        '</div>' +
+        '<div class="alert-box alert-info mt-12">' + PM.icon('info', 16) + '<div>Nhà cung cấp đã có phiếu nhập sẽ không xóa được — hãy dùng "Ngừng hợp tác" để giữ lịch sử.</div></div>'
+    });
+    m.body.querySelectorAll('[data-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-act');
+        m.close();
+        if (act === 'edit') openForm(s);
+        else if (act === 'detail') openDetail(s.ma_ncc);
+        else if (act === 'stop' || act === 'restore') {
+          var status = act === 'stop' ? 'NGUNG' : 'HOAT_DONG';
+          PM.call('suppliers.save', Object.assign({}, s, { trang_thai: status })).then(function () {
+            PM.toast(act === 'stop' ? 'Đã chuyển nhà cung cấp sang ngừng hợp tác.' : 'Đã cho nhà cung cấp hợp tác trở lại.');
+            loadList();
+          }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+        } else if (act === 'delete') {
+          PM.confirmDialog({ title: 'Xóa nhà cung cấp?', danger: true, okText: 'Xóa vĩnh viễn', icon: 'trash',
+            message: 'Nhà cung cấp <b>' + PM.h(s.ten_ncc) + '</b> sẽ bị xóa khỏi danh sách. Chỉ xóa được khi chưa có phiếu nhập nào.' }).then(function (ok) {
+            if (!ok) return;
+            PM.call('suppliers.delete', { ma_ncc: s.ma_ncc }).then(function () {
+              PM.toast('Đã xóa nhà cung cấp.'); PM.refreshBoot(); loadList();
+            }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error', 6000); });
+          });
+        }
+      });
+    });
+  }
+
+  function openDetail(ma) {
+    var m = PM.openModal({ size: 'lg', title: 'Chi tiết nhà cung cấp', icon: 'users', body: PM.loadingHtml(), footer: false });
+    PM.call('suppliers.detail', { ma_ncc: ma }).then(function (d) {
+      var s = d.supplier;
+      m.el.querySelector('.modal-title span:last-child').textContent = s.ten_ncc + ' · ' + s.ma_ncc;
+      var purchases = d.purchases || [];
+      var invoices = d.invoices || [];
+      m.body.innerHTML =
+        '<div class="meta-row"><span class="mr-label">Điện thoại</span><span class="mr-value">' + PM.h(s.dien_thoai || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Địa chỉ</span><span class="mr-value">' + PM.h(s.dia_chi || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Mã số thuế</span><span class="mr-value">' + PM.h(s.ma_so_thue || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Người liên hệ</span><span class="mr-value">' + PM.h(s.nguoi_lien_he || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Ghi chú</span><span class="mr-value">' + PM.h(s.ghi_chu || '—') + '</span></div>' +
+        '<div class="summary-cards mt-12">' +
+          '<div class="sum-card"><div class="sc-label">Phiếu nhập</div><div class="sc-value">' + PM.num(d.stats.purchaseCount) + '</div></div>' +
+          '<div class="sum-card"><div class="sc-label">Tổng tiền nhập</div><div class="sc-value">' + PM.money(d.stats.purchaseTotal) + '</div></div>' +
+          '<div class="sum-card"><div class="sc-label">Công nợ còn lại</div><div class="sc-value ' + (d.stats.debt > 0 ? 'text-red' : '') + '">' + PM.money(d.stats.debt) + '</div></div>' +
+          '<div class="sum-card"><div class="sc-label">Hóa đơn PDF</div><div class="sc-value">' + PM.num(d.stats.invoiceCount) + '</div></div>' +
+        '</div>' +
+        '<div class="section-title mt-16" style="font-size:14px">Lịch sử nhập hàng</div>' +
+        (purchases.length ? '<div class="table-wrap"><table class="table table-compact"><thead><tr><th>Mã phiếu</th><th>Ngày</th><th class="num">Tổng tiền</th><th class="num">Còn nợ</th><th>Trạng thái</th></tr></thead><tbody>' +
+          purchases.slice(0, 12).map(function (p) {
+            return '<tr class="' + (p.trang_thai === 'HUY' ? 'row-out' : '') + '"><td><b>' + PM.h(p.ma_phieu) + '</b></td><td>' + PM.dateVn(p.ngay_nhap) + '</td><td class="num">' + PM.money(p.tong_tien) + '</td><td class="num">' + PM.money(p.cong_no) + '</td><td>' + (p.trang_thai === 'HUY' ? '<span class="badge badge-red">Đã hủy</span>' : '<span class="badge badge-green">Hoàn tất</span>') + '</td></tr>';
+          }).join('') + '</tbody></table></div>' : '<p class="small muted">Chưa có phiếu nhập nào.</p>') +
+        '<div class="section-title mt-16" style="font-size:14px">Hóa đơn PDF liên quan</div>' +
+        (invoices.length ? '<div class="table-wrap"><table class="table table-compact"><thead><tr><th>Mã nội bộ</th><th>Số HĐ</th><th>Ngày lập</th><th class="num">Tổng thanh toán</th><th></th></tr></thead><tbody>' +
+          invoices.slice(0, 12).map(function (i) {
+            return '<tr class="' + (i.trang_thai === 'NGUNG' ? 'row-out' : '') + '"><td>' + PM.h(i.ma_hoa_don_noi_bo) + '</td><td><b>' + PM.h(i.so_hoa_don) + '</b></td><td>' + PM.dateVn(i.ngay_lap) + '</td><td class="num">' + PM.money(i.tong_tien_thanh_toan) + '</td>' +
+              '<td class="actions"><a class="btn btn-soft btn-sm" href="#/invoices" data-goinv>Xem</a></td></tr>';
+          }).join('') + '</tbody></table></div>' : '<p class="small muted">Chưa có hóa đơn PDF nào gắn với nhà cung cấp này. Khi tải hóa đơn lên, hãy chọn liên kết nhà cung cấp.</p>');
+      m.foot = document.createElement('div');
+      m.foot.className = 'modal-foot';
+      m.foot.innerHTML = '<button type="button" class="btn btn-outline" data-close>Đóng</button><button type="button" class="btn btn-primary" id="sup-edit">' + PM.icon('edit', 16) + ' Sửa thông tin</button>';
+      m.el.querySelector('.modal').appendChild(m.foot);
+      m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+      m.el.querySelectorAll('[data-goinv]').forEach(function (a) { a.addEventListener('click', m.close); });
+      m.el.querySelector('#sup-edit').addEventListener('click', function () { m.close(); openForm(s); });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  function openForm(s) {
+    var editing = !!s;
+    var m = PM.openModal({
+      size: 'md', title: editing ? 'Sửa nhà cung cấp ' + s.ma_ncc : 'Thêm nhà cung cấp', icon: 'users',
+      body: '<div class="form-grid">' +
+        '<div class="field span-all"><label>Tên nhà cung cấp <span class="req">*</span></label><input class="input" id="sf-ten" value="' + PM.escAttr(editing ? s.ten_ncc : '') + '" placeholder="Ví dụ: Công ty TNHH Thực phẩm An Bình"></div>' +
+        '<div class="field"><label>Số điện thoại</label><input class="input" id="sf-phone" value="' + PM.escAttr(editing ? s.dien_thoai || '' : '') + '" placeholder="09xx xxx xxx" inputmode="tel"></div>' +
+        '<div class="field"><label>Mã số thuế</label><input class="input" id="sf-mst" value="' + PM.escAttr(editing ? s.ma_so_thue || '' : '') + '" placeholder="0312345678" inputmode="numeric"></div>' +
+        '<div class="field span-all"><label>Địa chỉ</label><input class="input" id="sf-addr" value="' + PM.escAttr(editing ? s.dia_chi || '' : '') + '" placeholder="Số nhà, đường, quận, thành phố"></div>' +
+        '<div class="field"><label>Người liên hệ</label><input class="input" id="sf-contact" value="' + PM.escAttr(editing ? s.nguoi_lien_he || '' : '') + '" placeholder="Anh Minh - giao hàng"></div>' +
+        (editing ? '<div class="field"><label>Trạng thái</label><select class="input" id="sf-status"><option value="HOAT_DONG" ' + (s.trang_thai === 'HOAT_DONG' ? 'selected' : '') + '>Đang hợp tác</option><option value="NGUNG" ' + (s.trang_thai === 'NGUNG' ? 'selected' : '') + '>Ngừng hợp tác</option></select></div>' : '') +
+        '<div class="field span-all"><label>Ghi chú</label><input class="input" id="sf-note" value="' + PM.escAttr(editing ? s.ghi_chu || '' : '') + '" placeholder="Không bắt buộc"></div>' +
+        '</div><div id="sf-alert" class="mt-12"></div>',
+      footer: '<button type="button" class="btn btn-outline" data-close>Hủy</button><button type="button" class="btn btn-primary" id="sf-save">' + PM.icon('save', 16) + ' Lưu nhà cung cấp</button>'
+    });
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    setTimeout(function () { m.el.querySelector('#sf-ten').focus(); }, 80);
+    var saveBtn = m.el.querySelector('#sf-save');
+    function save() {
+      var ten = m.el.querySelector('#sf-ten').value.trim();
+      if (!ten) { PM.toast('Vui lòng nhập tên nhà cung cấp.', 'warning'); m.el.querySelector('#sf-ten').focus(); return; }
+      var payload = {
+        ma_ncc: editing ? s.ma_ncc : '',
+        ten_ncc: ten,
+        dien_thoai: m.el.querySelector('#sf-phone').value.trim(),
+        ma_so_thue: m.el.querySelector('#sf-mst').value.trim(),
+        dia_chi: m.el.querySelector('#sf-addr').value.trim(),
+        nguoi_lien_he: m.el.querySelector('#sf-contact').value.trim(),
+        ghi_chu: m.el.querySelector('#sf-note').value.trim()
+      };
+      if (editing) payload.trang_thai = m.el.querySelector('#sf-status').value;
+      PM.setBtnLoading(saveBtn, true);
+      PM.call('suppliers.save', payload).then(function (saved) {
+        PM.setBtnLoading(saveBtn, false);
+        PM.toast(editing ? 'Đã cập nhật nhà cung cấp.' : 'Đã thêm nhà cung cấp ' + saved.ten_ncc + '.');
+        m.close(); PM.refreshBoot(); loadList();
+      }).catch(function (e) {
+        PM.setBtnLoading(saveBtn, false);
+        m.el.querySelector('#sf-alert').innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+      });
+    }
+    saveBtn.addEventListener('click', save);
+    m.el.querySelectorAll('input').forEach(function (inp) { inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } }); });
+  }
+
+  Pages.suppliers = { render: render, destroy: function () {} };
+})();
+</script>

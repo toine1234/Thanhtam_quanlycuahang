@@ -1,0 +1,292 @@
+<script>
+/* ==================================================================
+   Trang Kho hàng
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = {
+    view: null, tab: 'ton', page: 1, pageSize: 15, q: '', low: false,
+    ledgerPage: 1, ledgerQ: '', ledgerLoai: '', ledgerMaSp: '', ledgerFrom: '', ledgerTo: ''
+  };
+
+  var LEDGER_LABEL = {
+    NHAP: ['Nhập hàng', 'badge-green'], BAN: ['Bán hàng', 'badge-pink'], HUY_NHAP: ['Hủy nhập', 'badge-amber'],
+    HUY_BAN: ['Hủy bán (hoàn kho)', 'badge-blue'], DIEU_CHINH: ['Điều chỉnh', 'badge-purple'], NHAP_BAN_DAU: ['Tồn ban đầu', 'badge-gray'],
+    SUA_NHAP: ['Sửa phiếu nhập (hoàn ngược)', 'badge-amber']
+  };
+
+  function isAdmin() { return !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin); }
+
+  function render(view, params) {
+    S.view = view;
+    params = params || {};
+    if (params.low) S.low = true;
+    if (params.tab === 'ledger') S.tab = 'ledger';
+    if (params.ma_sp) { S.ledgerMaSp = params.ma_sp; S.tab = 'ledger'; }
+    view.innerHTML = '<div class="tabs" id="kho-tabs">' +
+      '<button class="tab ' + (S.tab === 'ton' ? 'active' : '') + '" data-tab="ton">' + PM.icon('warehouse', 16) + ' Tồn kho hiện tại</button>' +
+      '<button class="tab ' + (S.tab === 'ledger' ? 'active' : '') + '" data-tab="ledger">' + PM.icon('list', 16) + ' Lịch sử xuất nhập kho</button>' +
+      '</div><div id="kho-body"></div>';
+    view.querySelectorAll('#kho-tabs .tab').forEach(function (t) {
+      t.addEventListener('click', function () {
+        S.tab = t.getAttribute('data-tab');
+        view.querySelectorAll('#kho-tabs .tab').forEach(function (x) { x.classList.toggle('active', x === t); });
+        drawTab();
+      });
+    });
+    drawTab();
+  }
+
+  function drawTab() {
+    if (S.tab === 'ledger') renderLedger(); else renderStock();
+  }
+
+  /* ---------------- Tồn kho ---------------- */
+
+  function renderStock() {
+    var body = document.getElementById('kho-body');
+    if (!body) return;
+    body.innerHTML =
+      '<div class="stat-grid mb-16" id="kho-summary"><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div></div>' +
+      '<div class="card card-pad">' +
+        '<div class="toolbar">' +
+          '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="kho-q" placeholder="Tìm sản phẩm theo tên hoặc mã..." value="' + PM.h(S.q) + '"></div>' +
+          '<label class="checkbox-row"><input type="checkbox" id="kho-low" ' + (S.low ? 'checked' : '') + '> Chỉ hiện sắp hết / hết hàng</label>' +
+          '<div class="toolbar-spacer"></div>' +
+          '<button class="btn btn-outline btn-sm" id="kho-refresh">' + PM.icon('refresh', 15) + ' Làm mới</button>' +
+          '<button class="btn btn-soft btn-sm" id="kho-ledger-btn">' + PM.icon('clock', 15) + ' Lịch sử kho</button>' +
+        '</div>' +
+        '<div id="kho-list">' + PM.loadingHtml('Đang tải tồn kho...') + '</div>' +
+      '</div>';
+    var qInp = body.querySelector('#kho-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.q = qInp.value.trim(); S.page = 1; loadStock(); }, 300));
+    var lowChk = body.querySelector('#kho-low');
+    lowChk.addEventListener('change', function () { S.low = lowChk.checked; S.page = 1; loadStock(); });
+    body.querySelector('#kho-refresh').addEventListener('click', loadStock);
+    body.querySelector('#kho-ledger-btn').addEventListener('click', function () {
+      S.tab = 'ledger';
+      S.view.querySelectorAll('#kho-tabs .tab').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-tab') === 'ledger'); });
+      renderLedger();
+    });
+    loadStock();
+  }
+
+  function loadStock() {
+    var listEl = document.getElementById('kho-list');
+    if (!listEl) return;
+    PM.call('inventory.list', { q: S.q, sap_het: S.low ? 1 : 0, page: S.page, pageSize: S.pageSize }).then(function (data) {
+      drawSummary(data.summary);
+      drawStockList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được tồn kho', PM.errorMessage(e));
+    });
+  }
+
+  function drawSummary(s) {
+    var el = document.getElementById('kho-summary');
+    if (!el || !s) return;
+    el.innerHTML =
+      '<div class="kpi blue"><div class="kpi-icon">' + PM.icon('box', 20) + '</div><div class="kpi-body"><div class="kpi-label">Sản phẩm trong kho</div><div class="kpi-value">' + PM.num(s.totalProducts) + '</div><div class="kpi-sub">Theo bộ lọc hiện tại</div></div></div>' +
+      '<div class="kpi pink"><div class="kpi-icon">' + PM.icon('layers', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng số lượng tồn</div><div class="kpi-value">' + PM.num(s.totalQuantity) + '</div><div class="kpi-sub">Tất cả đơn vị tính</div></div></div>' +
+      '<div class="kpi green"><div class="kpi-icon">' + PM.icon('coins', 20) + '</div><div class="kpi-body"><div class="kpi-label">Giá trị tồn kho</div><div class="kpi-value">' + PM.money(s.totalValue) + '</div><div class="kpi-sub">Theo giá nhập gần nhất</div></div></div>' +
+      '<div class="kpi amber"><div class="kpi-icon">' + PM.icon('alert', 20) + '</div><div class="kpi-body"><div class="kpi-label">Sắp hết / hết hàng</div><div class="kpi-value">' + PM.num(s.lowStock + s.outOfStock) + '</div><div class="kpi-sub"><b>' + PM.num(s.lowStock) + '</b> sắp hết · <b>' + PM.num(s.outOfStock) + '</b> hết hàng</div></div></div>';
+  }
+
+  function drawStockList(listEl, data) {
+    if (!data.items.length) {
+      listEl.innerHTML = PM.emptyHtml('warehouse', 'Không có sản phẩm', S.low ? 'Tuyệt vời! Không có sản phẩm nào sắp hết hàng.' : 'Thử từ khóa khác hoặc thêm sản phẩm mới.');
+      return;
+    }
+    var admin = isAdmin();
+    var html = '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Sản phẩm</th><th>Danh mục</th><th class="num">Tồn kho</th><th class="num">Tối thiểu</th><th class="num">Giá trị tồn</th><th>Trạng thái</th><th>Cập nhật</th><th></th>' +
+      '</tr></thead><tbody>' +
+      data.items.map(function (p) {
+        return '<tr>' +
+          '<td><span class="cell-main">' + PM.h(p.ten_sp) + '</span><div class="cell-sub">' + PM.h(p.ma_sp) + ' · ' + PM.h(p.don_vi_tinh) + '</div></td>' +
+          '<td>' + PM.h(p.ten_danh_muc || '—') + '</td>' +
+          '<td class="num"><b>' + PM.num(p.ton_kho) + '</b> ' + PM.h(p.don_vi_tinh) + '</td>' +
+          '<td class="num">' + PM.num(p.ton_toi_thieu) + '</td>' +
+          '<td class="num">' + PM.money(p.gia_tri_ton) + '</td>' +
+          '<td>' + PM.stockBadge(p.trang_thai) + '</td>' +
+          '<td class="small muted nowrap">' + (p.cap_nhat_luc ? PM.dateTimeVn(p.cap_nhat_luc) : '—') + '</td>' +
+          '<td class="actions"><button class="btn btn-soft btn-sm" data-history="' + PM.h(p.ma_sp) + '">' + PM.icon('clock', 14) + ' Lịch sử</button>' +
+          (admin ? '<button class="btn btn-outline btn-sm" data-adjust="' + PM.h(p.ma_sp) + '">' + PM.icon('edit', 14) + ' Điều chỉnh</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'sản phẩm');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.page = p; loadStock(); });
+    listEl.querySelectorAll('[data-history]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        S.ledgerMaSp = b.getAttribute('data-history'); S.ledgerPage = 1; S.ledgerQ = ''; S.ledgerLoai = '';
+        S.tab = 'ledger';
+        S.view.querySelectorAll('#kho-tabs .tab').forEach(function (x) { x.classList.toggle('active', x.getAttribute('data-tab') === 'ledger'); });
+        renderLedger();
+      });
+    });
+    listEl.querySelectorAll('[data-adjust]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var p = data.items.filter(function (x) { return x.ma_sp === b.getAttribute('data-adjust'); })[0];
+        if (p) openAdjust(p);
+      });
+    });
+  }
+
+  function openAdjust(p) {
+    var m = PM.openModal({
+      size: 'sm', title: 'Điều chỉnh tồn kho', icon: 'edit',
+      body: '<div class="alert-box alert-warning mb-12">' + PM.icon('alert', 16) + '<div>Mọi điều chỉnh đều được ghi vào <b>lịch sử kho</b> kèm lý do và người thực hiện. Chỉ dùng khi kiểm kê, hàng hỏng/hết hạn hoặc sai lệch.</div></div>' +
+        '<div class="meta-row"><span class="mr-label">Sản phẩm</span><span class="mr-value">' + PM.h(p.ten_sp) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Tồn hiện tại</span><span class="mr-value">' + PM.num(p.ton_kho) + ' ' + PM.h(p.don_vi_tinh) + '</span></div>' +
+        '<div class="mt-12"><div class="segmented" id="adj-mode" style="width:100%">' +
+          '<button type="button" class="seg-btn active" data-mode="SET" style="flex:1;justify-content:center">Đặt tồn thực tế</button>' +
+          '<button type="button" class="seg-btn" data-mode="DELTA" style="flex:1;justify-content:center">Cộng / trừ số lượng</button>' +
+        '</div></div>' +
+        '<div class="field mt-12"><label id="adj-qty-label">Tồn kho thực tế sau kiểm kê (' + PM.h(p.don_vi_tinh) + ') <span class="req">*</span></label>' +
+          '<input type="number" class="input" id="adj-qty" min="0" step="1" value="' + p.ton_kho + '">' +
+          '<div class="hint" id="adj-hint">Chênh lệch: 0</div></div>' +
+        '<div class="field mt-12"><label>Lý do điều chỉnh <span class="req">*</span></label>' +
+          '<textarea class="input" id="adj-reason" rows="2" placeholder="Ví dụ: Kiểm kê cuối tháng, 2 chai bị vỡ, ghi nhầm khi nhập..."></textarea>' +
+          '<div class="hint">Bắt buộc, tối thiểu 3 ký tự</div></div>' +
+        '<div id="adj-alert" class="mt-12"></div>',
+      footer: '<button type="button" class="btn btn-outline" data-close>Hủy</button><button type="button" class="btn btn-primary" id="adj-save">' + PM.icon('save', 16) + ' Lưu điều chỉnh</button>'
+    });
+    var mode = 'SET';
+    var qtyInput = m.el.querySelector('#adj-qty');
+    function updateHint() {
+      var v = Number(qtyInput.value) || 0;
+      var after = mode === 'SET' ? v : p.ton_kho + v;
+      var diff = after - p.ton_kho;
+      m.el.querySelector('#adj-hint').textContent = 'Chênh lệch: ' + (diff > 0 ? '+' : '') + PM.num(diff) + ' ' + p.don_vi_tinh + ' → tồn mới: ' + PM.num(after) + (after < 0 ? ' (không hợp lệ)' : '');
+      m.el.querySelector('#adj-hint').style.color = after < 0 ? 'var(--red)' : '';
+    }
+    m.el.querySelectorAll('#adj-mode .seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        mode = b.getAttribute('data-mode');
+        m.el.querySelectorAll('#adj-mode .seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
+        m.el.querySelector('#adj-qty-label').innerHTML = mode === 'SET'
+          ? 'Tồn kho thực tế sau kiểm kê (' + PM.h(p.don_vi_tinh) + ') <span class="req">*</span>'
+          : 'Số lượng cộng (+) hoặc trừ (−) (' + PM.h(p.don_vi_tinh) + ') <span class="req">*</span>';
+        qtyInput.value = mode === 'SET' ? p.ton_kho : 0;
+        updateHint();
+      });
+    });
+    qtyInput.addEventListener('input', updateHint);
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    var saveBtn = m.el.querySelector('#adj-save');
+    saveBtn.addEventListener('click', function () {
+      var qty = Number(qtyInput.value);
+      var reason = m.el.querySelector('#adj-reason').value.trim();
+      if (isNaN(qty)) { PM.toast('Vui lòng nhập số lượng hợp lệ.', 'warning'); return; }
+      if (reason.length < 3) { PM.toast('Vui lòng nhập lý do điều chỉnh (ít nhất 3 ký tự).', 'warning'); m.el.querySelector('#adj-reason').focus(); return; }
+      PM.setBtnLoading(saveBtn, true);
+      PM.call('inventory.adjust', { ma_sp: p.ma_sp, mode: mode, so_luong: qty, ly_do: reason }).then(function (res) {
+        PM.setBtnLoading(saveBtn, false);
+        PM.toast('Đã điều chỉnh tồn kho "' + p.ten_sp + '": ' + PM.num(res.ton_truoc) + ' → ' + PM.num(res.ton_sau) + '.', 'success', 4000);
+        m.close();
+        PM.refreshBoot(); loadStock();
+      }).catch(function (e) {
+        PM.setBtnLoading(saveBtn, false);
+        m.el.querySelector('#adj-alert').innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+      });
+    });
+  }
+
+  /* ---------------- Lịch sử kho ---------------- */
+
+  function renderLedger() {
+    var body = document.getElementById('kho-body');
+    if (!body) return;
+    body.innerHTML = '<div class="card card-pad">' +
+      '<div class="toolbar">' +
+        '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="ls-q" placeholder="Tìm sản phẩm, mã phiếu, lý do..." value="' + PM.h(S.ledgerQ) + '"></div>' +
+        '<select class="input input-sm" id="ls-loai" style="width:auto"><option value="">Tất cả loại biến động</option>' +
+          '<option value="NHAP">Nhập hàng</option><option value="BAN">Bán hàng</option><option value="HUY_NHAP">Hủy nhập</option><option value="HUY_BAN">Hủy bán (hoàn kho)</option><option value="DIEU_CHINH">Điều chỉnh</option><option value="SUA_NHAP">Sửa phiếu nhập (hoàn ngược)</option><option value="NHAP_BAN_DAU">Tồn ban đầu</option>' +
+        '</select>' +
+        '<input type="date" class="input input-sm" id="ls-from" style="width:auto" title="Từ ngày">' +
+        '<span class="muted">→</span>' +
+        '<input type="date" class="input input-sm" id="ls-to" style="width:auto" title="Đến ngày">' +
+        '<button class="btn btn-soft btn-sm" id="ls-apply">' + PM.icon('filter', 14) + ' Lọc</button>' +
+        '<button class="btn btn-ghost btn-sm" id="ls-clear">' + PM.icon('x', 14) + ' Xóa lọc</button>' +
+        '<div class="toolbar-spacer"></div>' +
+        '<button class="btn btn-outline btn-sm" id="ls-refresh">' + PM.icon('refresh', 15) + ' Làm mới</button>' +
+      '</div>' +
+      '<div id="ls-product-filter"></div>' +
+      '<div id="ls-list">' + PM.loadingHtml('Đang tải lịch sử kho...') + '</div>' +
+    '</div>';
+    var bodyEl = document.getElementById('kho-body');
+    bodyEl.querySelector('#ls-loai').value = S.ledgerLoai;
+    bodyEl.querySelector('#ls-from').value = S.ledgerFrom;
+    bodyEl.querySelector('#ls-to').value = S.ledgerTo;
+    var lsQ = bodyEl.querySelector('#ls-q');
+    lsQ.addEventListener('input', PM.debounce(function () { S.ledgerQ = lsQ.value.trim(); S.ledgerPage = 1; loadLedger(); }, 300));
+    bodyEl.querySelector('#ls-loai').addEventListener('change', function () { S.ledgerLoai = this.value; S.ledgerPage = 1; loadLedger(); });
+    bodyEl.querySelector('#ls-apply').addEventListener('click', function () {
+      S.ledgerFrom = bodyEl.querySelector('#ls-from').value;
+      S.ledgerTo = bodyEl.querySelector('#ls-to').value;
+      if (S.ledgerFrom && S.ledgerTo && S.ledgerFrom > S.ledgerTo) { PM.toast('Từ ngày phải trước hoặc bằng đến ngày.', 'warning'); return; }
+      S.ledgerPage = 1; loadLedger();
+    });
+    bodyEl.querySelector('#ls-clear').addEventListener('click', function () {
+      S.ledgerQ = ''; S.ledgerLoai = ''; S.ledgerFrom = ''; S.ledgerTo = ''; S.ledgerMaSp = ''; S.ledgerPage = 1;
+      renderLedger();
+    });
+    bodyEl.querySelector('#ls-refresh').addEventListener('click', loadLedger);
+    drawProductFilter();
+    loadLedger();
+  }
+
+  function drawProductFilter() {
+    var el = document.getElementById('ls-product-filter');
+    if (!el) return;
+    if (!S.ledgerMaSp) { el.innerHTML = ''; return; }
+    el.innerHTML = '<div class="alert-box alert-pink mb-12">' + PM.icon('filter', 15) + '<div>Đang lọc theo sản phẩm <b>' + PM.h(S.ledgerMaSp) + '</b>. <a href="javascript:void(0)" id="ls-clear-sp">Bỏ lọc sản phẩm</a></div></div>';
+    el.querySelector('#ls-clear-sp').addEventListener('click', function () { S.ledgerMaSp = ''; S.ledgerPage = 1; drawProductFilter(); loadLedger(); });
+  }
+
+  function loadLedger() {
+    var listEl = document.getElementById('ls-list');
+    if (!listEl) return;
+    var payload = { q: S.ledgerQ, loai: S.ledgerLoai, ma_sp: S.ledgerMaSp, page: S.ledgerPage, pageSize: 20 };
+    if (S.ledgerFrom && S.ledgerTo) { payload.mode = 'tuy_chinh'; payload.from = S.ledgerFrom; payload.to = S.ledgerTo; }
+    PM.call('inventory.ledger', payload).then(function (data) {
+      if (!data.items.length) {
+        listEl.innerHTML = PM.emptyHtml('list', 'Chưa có biến động kho', 'Mọi thay đổi tồn kho (nhập, bán, hủy, điều chỉnh) sẽ được ghi lại đầy đủ tại đây.');
+        return;
+      }
+      var sum = data.summary || {};
+      var html = '<div class="summary-cards">' +
+        '<div class="sum-card"><div class="sc-label">Số biến động</div><div class="sc-value">' + PM.num(sum.total) + '</div></div>' +
+        '<div class="sum-card"><div class="sc-label">Tổng nhập (+)</div><div class="sc-value text-green">+' + PM.num(sum.nhap) + '</div></div>' +
+        '<div class="sum-card"><div class="sc-label">Tổng xuất (−)</div><div class="sc-value text-red">−' + PM.num(sum.xuat) + '</div></div>' +
+        '</div>' +
+        '<div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th>Thời gian</th><th>Sản phẩm</th><th>Loại</th><th class="num">Thay đổi</th><th class="num">Tồn trước → sau</th><th>Chứng từ</th><th>Lý do</th><th>Người thực hiện</th></tr></thead><tbody>' +
+        data.items.map(function (r) {
+          var l = LEDGER_LABEL[r.loai] || [r.loai, 'badge-gray'];
+          var positive = r.so_luong_thay_doi > 0;
+          return '<tr>' +
+            '<td class="nowrap small">' + PM.dateTimeVn(r.thoi_gian) + '</td>' +
+            '<td><span class="cell-main">' + PM.h(r.ten_sp) + '</span><div class="cell-sub">' + PM.h(r.ma_sp) + '</div></td>' +
+            '<td><span class="badge ' + l[1] + '">' + PM.h(l[0]) + '</span></td>' +
+            '<td class="num"><b class="' + (positive ? 'text-green' : 'text-red') + '">' + (positive ? '+' : '') + PM.num(r.so_luong_thay_doi) + '</b></td>' +
+            '<td class="num small">' + PM.num(r.ton_truoc) + ' → <b>' + PM.num(r.ton_sau) + '</b></td>' +
+            '<td class="small">' + PM.h(r.tham_chieu || '—') + '</td>' +
+            '<td class="small">' + PM.h(r.ly_do || '—') + '</td>' +
+            '<td class="small muted">' + PM.h(r.nguoi_thuc_hien || '—') + '</td></tr>';
+        }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'biến động');
+      listEl.innerHTML = html;
+      PM.bindPagination(listEl, data, function (p) { S.ledgerPage = p; loadLedger(); });
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được lịch sử kho', PM.errorMessage(e));
+    });
+  }
+
+  Pages.inventory = {
+    render: render,
+    destroy: function () {}
+  };
+})();
+</script>

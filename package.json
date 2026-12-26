@@ -1,0 +1,24 @@
+{
+  "name": "pink-mart-firebase",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Thanh Tâm – Web quản lý cửa hàng tạp hóa chạy localhost, lưu dữ liệu tại Firebase (Firestore + Storage)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "emulators": "firebase emulators:start --only firestore,storage",
+    "reset": "ALLOW_RESET=1 node server.js --reset",
+    "test": "node tests/run-tests.js && node tests/check.js",
+    "check": "node tests/run-tests.js && node tests/check.js && node --check server.js && node --check firebase-store.js && node --check runtime/gas-mock.js"
+  },
+  "dependencies": {
+    "firebase-admin": "^13.0.0"
+  },
+  "devDependencies": {
+    "firebase-tools": "^13.0.0"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

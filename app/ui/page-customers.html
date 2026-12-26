@@ -1,0 +1,227 @@
+<script>
+/* ==================================================================
+   Trang Khách hàng
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = { view: null, page: 1, pageSize: 15, q: '', includeHidden: false, sort: 'ten_kh', dir: 'asc' };
+
+  function isAdmin() { return !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin); }
+
+  function render(view) {
+    S.view = view;
+    view.innerHTML =
+      '<div class="stat-grid cols-3 mb-16" id="kh-summary"><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div></div>' +
+      '<div class="card card-pad">' +
+        '<div class="toolbar">' +
+          '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="kh-q" placeholder="Tìm tên, số điện thoại, mã khách hàng..." value="' + PM.h(S.q) + '"></div>' +
+          '<select class="input input-sm" id="kh-sort" style="width:auto">' +
+            '<option value="ten_kh">Sắp xếp: Tên A → Z</option><option value="cong_no">Công nợ nhiều nhất</option><option value="tong_tien_mua">Mua nhiều nhất</option>' +
+          '</select>' +
+          '<label class="checkbox-row"><input type="checkbox" id="kh-hidden" ' + (S.includeHidden ? 'checked' : '') + '> Hiện cả ngừng giao dịch</label>' +
+          '<div class="toolbar-spacer"></div>' +
+          '<button class="btn btn-primary" id="kh-add">' + PM.icon('plus', 17) + ' Thêm khách hàng</button>' +
+        '</div>' +
+        '<div id="kh-list">' + PM.loadingHtml('Đang tải khách hàng...') + '</div>' +
+      '</div>';
+    view.querySelector('#kh-add').addEventListener('click', function () { openForm(null); });
+    var qInp = view.querySelector('#kh-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.q = qInp.value.trim(); S.page = 1; loadList(); }, 300));
+    var sortSel = view.querySelector('#kh-sort');
+    sortSel.value = S.sort;
+    sortSel.addEventListener('change', function () {
+      S.sort = sortSel.value;
+      S.dir = S.sort === 'ten_kh' ? 'asc' : 'desc';
+      S.page = 1; loadList();
+    });
+    var chk = view.querySelector('#kh-hidden');
+    chk.addEventListener('change', function () { S.includeHidden = chk.checked; S.page = 1; loadList(); });
+    loadList();
+  }
+
+  function loadList() {
+    var listEl = document.getElementById('kh-list');
+    if (!listEl) return;
+    PM.call('customers.list', { q: S.q, includeHidden: S.includeHidden ? 1 : 0, sort: S.sort, dir: S.dir, page: S.page, pageSize: S.pageSize }).then(function (data) {
+      renderSummary(data.summary);
+      renderList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được khách hàng', PM.errorMessage(e));
+    });
+  }
+
+  function renderSummary(s) {
+    var el = document.getElementById('kh-summary');
+    if (!el || !s) return;
+    el.innerHTML =
+      '<div class="kpi pink"><div class="kpi-icon">' + PM.icon('user', 20) + '</div><div class="kpi-body"><div class="kpi-label">Khách hàng</div><div class="kpi-value">' + PM.num(s.total) + '</div><div class="kpi-sub">Theo bộ lọc hiện tại</div></div></div>' +
+      '<div class="kpi amber"><div class="kpi-icon">' + PM.icon('wallet', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng công nợ khách</div><div class="kpi-value">' + PM.money(s.debt) + '</div><div class="kpi-sub">Khách còn nợ cửa hàng</div></div></div>' +
+      '<div class="kpi green"><div class="kpi-icon">' + PM.icon('coins', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng giá trị mua</div><div class="kpi-value">' + PM.money(s.revenue) + '</div><div class="kpi-sub">Tích lũy của khách hàng</div></div></div>';
+  }
+
+  function renderList(listEl, data) {
+    if (!data.items.length) {
+      listEl.innerHTML = PM.emptyHtml('user', 'Chưa có khách hàng', 'Thêm khách hàng để lưu thông tin, theo dõi mua hàng và công nợ.') +
+        '<div class="text-center"><button class="btn btn-primary" id="kh-empty-add">' + PM.icon('plus', 16) + ' Thêm khách hàng</button></div>';
+      var eb = listEl.querySelector('#kh-empty-add');
+      if (eb) eb.addEventListener('click', function () { openForm(null); });
+      return;
+    }
+    var admin = isAdmin();
+    var html = '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Khách hàng</th><th>Điện thoại</th><th>Địa chỉ</th><th class="num">Số lần mua</th><th class="num">Tổng mua</th><th class="num">Công nợ</th><th>Trạng thái</th><th></th>' +
+      '</tr></thead><tbody>' +
+      data.items.map(function (c) {
+        return '<tr class="' + (c.trang_thai === 'NGUNG' ? 'row-out' : '') + '">' +
+          '<td><span class="cell-main">' + PM.h(c.ten_kh) + '</span><div class="cell-sub">' + PM.h(c.ma_kh) + '</div></td>' +
+          '<td>' + PM.h(c.dien_thoai || '—') + '</td>' +
+          '<td class="small">' + PM.h(c.dia_chi || '—') + '</td>' +
+          '<td class="num">' + PM.num(c.so_lan_mua) + '</td>' +
+          '<td class="num"><b>' + PM.money(c.tong_tien_mua) + '</b></td>' +
+          '<td class="num ' + (c.cong_no > 0 ? 'text-red' : '') + '"><b>' + PM.money(c.cong_no) + '</b></td>' +
+          '<td>' + (c.trang_thai === 'NGUNG' ? '<span class="badge badge-gray">Ngừng giao dịch</span>' : '<span class="badge badge-green">Đang giao dịch</span>') + '</td>' +
+          '<td class="actions"><button class="btn btn-soft btn-sm" data-detail="' + PM.h(c.ma_kh) + '">' + PM.icon('eye', 14) + ' Chi tiết</button>' +
+          '<button class="btn btn-outline btn-sm btn-icon" data-edit="' + PM.h(c.ma_kh) + '" title="Sửa" aria-label="Sửa">' + PM.icon('edit', 14) + '</button>' +
+          (admin ? '<button class="btn btn-outline btn-sm btn-icon" data-more="' + PM.h(c.ma_kh) + '" title="Thêm thao tác" aria-label="Thêm thao tác">' + PM.icon('settings', 14) + '</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'khách hàng');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.page = p; loadList(); });
+    listEl.querySelectorAll('[data-detail]').forEach(function (b) { b.addEventListener('click', function () { openDetail(b.getAttribute('data-detail')); }); });
+    listEl.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var c = data.items.filter(function (x) { return x.ma_kh === b.getAttribute('data-edit'); })[0];
+        if (c) openForm(c);
+      });
+    });
+    listEl.querySelectorAll('[data-more]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var c = data.items.filter(function (x) { return x.ma_kh === b.getAttribute('data-more'); })[0];
+        if (c) openActions(c);
+      });
+    });
+  }
+
+  function openActions(c) {
+    var stopped = c.trang_thai === 'NGUNG';
+    var m = PM.openModal({
+      size: 'sm', title: c.ten_kh, icon: 'user',
+      body: '<div class="meta-row"><span class="mr-label">Mã khách hàng</span><span class="mr-value">' + PM.h(c.ma_kh) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Công nợ hiện tại</span><span class="mr-value ' + (c.cong_no > 0 ? 'text-red' : '') + '">' + PM.money(c.cong_no) + '</span></div>' +
+        '<div class="flex mt-12" style="flex-direction:column;gap:8px">' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="edit">' + PM.icon('edit', 16) + ' Sửa thông tin</button>' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="detail">' + PM.icon('eye', 16) + ' Xem lịch sử mua hàng</button>' +
+        (stopped
+          ? '<button type="button" class="btn btn-soft btn-block" data-act="restore">' + PM.icon('refresh', 16) + ' Giao dịch trở lại</button>'
+          : '<button type="button" class="btn btn-soft btn-block" data-act="stop">' + PM.icon('power', 16) + ' Ngừng giao dịch</button>') +
+        '<button type="button" class="btn btn-danger-soft btn-block" data-act="delete">' + PM.icon('trash', 16) + ' Xóa khách hàng</button>' +
+        '</div>' +
+        '<div class="alert-box alert-info mt-12">' + PM.icon('info', 16) + '<div>Khách hàng đã có lịch sử mua hàng sẽ không xóa được — hãy dùng "Ngừng giao dịch" để giữ dữ liệu.</div></div>'
+    });
+    m.body.querySelectorAll('[data-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-act');
+        m.close();
+        if (act === 'edit') openForm(c);
+        else if (act === 'detail') openDetail(c.ma_kh);
+        else if (act === 'stop' || act === 'restore') {
+          PM.call('customers.save', Object.assign({}, c, { trang_thai: act === 'stop' ? 'NGUNG' : 'HOAT_DONG' })).then(function () {
+            PM.toast(act === 'stop' ? 'Đã chuyển khách hàng sang ngừng giao dịch.' : 'Đã cho khách hàng giao dịch trở lại.');
+            loadList();
+          }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+        } else if (act === 'delete') {
+          PM.confirmDialog({ title: 'Xóa khách hàng?', danger: true, okText: 'Xóa vĩnh viễn', icon: 'trash',
+            message: 'Khách hàng <b>' + PM.h(c.ten_kh) + '</b> sẽ bị xóa khỏi danh sách. Chỉ xóa được khi chưa có hóa đơn bán nào.' }).then(function (ok) {
+            if (!ok) return;
+            PM.call('customers.delete', { ma_kh: c.ma_kh }).then(function () {
+              PM.toast('Đã xóa khách hàng.'); PM.refreshBoot(); loadList();
+            }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error', 6000); });
+          });
+        }
+      });
+    });
+  }
+
+  function openDetail(ma) {
+    var m = PM.openModal({ size: 'lg', title: 'Chi tiết khách hàng', icon: 'user', body: PM.loadingHtml(), footer: false });
+    PM.call('customers.detail', { ma_kh: ma }).then(function (d) {
+      var c = d.customer;
+      m.el.querySelector('.modal-title span:last-child').textContent = c.ten_kh + ' · ' + c.ma_kh;
+      var sales = d.sales || [];
+      m.body.innerHTML =
+        '<div class="meta-row"><span class="mr-label">Điện thoại</span><span class="mr-value">' + PM.h(c.dien_thoai || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Địa chỉ</span><span class="mr-value">' + PM.h(c.dia_chi || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Ghi chú</span><span class="mr-value">' + PM.h(c.ghi_chu || '—') + '</span></div>' +
+        '<div class="summary-cards mt-12">' +
+          '<div class="sum-card"><div class="sc-label">Số lần mua</div><div class="sc-value">' + PM.num(d.stats.count) + '</div></div>' +
+          '<div class="sum-card"><div class="sc-label">Tổng đã thanh toán</div><div class="sc-value">' + PM.money(d.stats.revenue) + '</div></div>' +
+          '<div class="sum-card"><div class="sc-label">Công nợ còn lại</div><div class="sc-value ' + (d.stats.debt > 0 ? 'text-red' : '') + '">' + PM.money(d.stats.debt) + '</div></div>' +
+          '<div class="sum-card"><div class="sc-label">Tổng giá trị mua</div><div class="sc-value">' + PM.money(c.tong_tien_mua) + '</div></div>' +
+        '</div>' +
+        '<div class="section-title mt-16" style="font-size:14px">Lịch sử mua hàng</div>' +
+        (sales.length ? '<div class="table-wrap"><table class="table table-compact"><thead><tr><th>Mã hóa đơn</th><th>Ngày</th><th class="num">Doanh thu</th><th class="num">Đã thu</th><th class="num">Còn nợ</th><th>Trạng thái</th><th></th></tr></thead><tbody>' +
+          sales.slice(0, 20).map(function (s) {
+            var revenue = (Number(s.tong_tien) || 0) - (Number(s.giam_gia) || 0);
+            return '<tr class="' + (s.trang_thai === 'HUY' ? 'row-out' : '') + '"><td><b>' + PM.h(s.ma_hoa_don) + '</b></td><td>' + PM.dateVn(s.ngay_ban) + '</td><td class="num">' + PM.money(revenue) + '</td><td class="num">' + PM.money(s.thanh_toan) + '</td><td class="num ' + (s.cong_no > 0 ? 'text-red' : '') + '">' + PM.money(s.cong_no) + '</td><td>' + (s.trang_thai === 'HUY' ? '<span class="badge badge-red">Đã hủy</span>' : '<span class="badge badge-green">Hoàn tất</span>') + '</td>' +
+              '<td class="actions"><button class="btn btn-soft btn-sm" data-sale="' + PM.h(s.ma_hoa_don) + '">' + PM.icon('eye', 13) + ' Xem</button></td></tr>';
+          }).join('') + '</tbody></table></div>' : '<p class="small muted">Khách hàng chưa có hóa đơn mua hàng nào.</p>');
+      m.foot = document.createElement('div');
+      m.foot.className = 'modal-foot';
+      m.foot.innerHTML = '<button type="button" class="btn btn-outline" data-close>Đóng</button><button type="button" class="btn btn-primary" id="cus-edit">' + PM.icon('edit', 16) + ' Sửa thông tin</button>';
+      m.el.querySelector('.modal').appendChild(m.foot);
+      m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+      m.el.querySelector('#cus-edit').addEventListener('click', function () { m.close(); openForm(c); });
+      m.body.querySelectorAll('[data-sale]').forEach(function (b) {
+        b.addEventListener('click', function () { PM.openSaleDetail(b.getAttribute('data-sale')); });
+      });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  function openForm(c) {
+    var editing = !!c;
+    var m = PM.openModal({
+      size: 'md', title: editing ? 'Sửa khách hàng ' + c.ma_kh : 'Thêm khách hàng', icon: 'user',
+      body: '<div class="form-grid">' +
+        '<div class="field span-all"><label>Tên khách hàng <span class="req">*</span></label><input class="input" id="cf-ten" value="' + PM.escAttr(editing ? c.ten_kh : '') + '" placeholder="Ví dụ: Chị Lan"></div>' +
+        '<div class="field"><label>Số điện thoại</label><input class="input" id="cf-phone" value="' + PM.escAttr(editing ? c.dien_thoai || '' : '') + '" placeholder="09xx xxx xxx" inputmode="tel"></div>' +
+        (editing ? '<div class="field"><label>Trạng thái</label><select class="input" id="cf-status"><option value="HOAT_DONG" ' + (c.trang_thai === 'HOAT_DONG' ? 'selected' : '') + '>Đang giao dịch</option><option value="NGUNG" ' + (c.trang_thai === 'NGUNG' ? 'selected' : '') + '>Ngừng giao dịch</option></select></div>' : '') +
+        '<div class="field span-all"><label>Địa chỉ</label><input class="input" id="cf-addr" value="' + PM.escAttr(editing ? c.dia_chi || '' : '') + '" placeholder="Số nhà, đường, phường/xã..."></div>' +
+        '<div class="field span-all"><label>Ghi chú</label><input class="input" id="cf-note" value="' + PM.escAttr(editing ? c.ghi_chu || '' : '') + '" placeholder="Không bắt buộc"></div>' +
+        '</div><div id="cf-alert" class="mt-12"></div>',
+      footer: '<button type="button" class="btn btn-outline" data-close>Hủy</button><button type="button" class="btn btn-primary" id="cf-save">' + PM.icon('save', 16) + ' Lưu khách hàng</button>'
+    });
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    setTimeout(function () { m.el.querySelector('#cf-ten').focus(); }, 80);
+    var saveBtn = m.el.querySelector('#cf-save');
+    function save() {
+      var ten = m.el.querySelector('#cf-ten').value.trim();
+      if (!ten) { PM.toast('Vui lòng nhập tên khách hàng.', 'warning'); m.el.querySelector('#cf-ten').focus(); return; }
+      var payload = {
+        ma_kh: editing ? c.ma_kh : '',
+        ten_kh: ten,
+        dien_thoai: m.el.querySelector('#cf-phone').value.trim(),
+        dia_chi: m.el.querySelector('#cf-addr').value.trim(),
+        ghi_chu: m.el.querySelector('#cf-note').value.trim()
+      };
+      if (editing) payload.trang_thai = m.el.querySelector('#cf-status').value;
+      PM.setBtnLoading(saveBtn, true);
+      PM.call('customers.save', payload).then(function (saved) {
+        PM.setBtnLoading(saveBtn, false);
+        PM.toast(editing ? 'Đã cập nhật khách hàng.' : 'Đã thêm khách hàng ' + saved.ten_kh + '.');
+        m.close(); PM.refreshBoot(); loadList();
+      }).catch(function (e) {
+        PM.setBtnLoading(saveBtn, false);
+        m.el.querySelector('#cf-alert').innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+      });
+    }
+    saveBtn.addEventListener('click', save);
+    m.el.querySelectorAll('input').forEach(function (inp) { inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } }); });
+  }
+
+  Pages.customers = { render: render, destroy: function () {} };
+})();
+</script>

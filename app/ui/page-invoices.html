@@ -1,0 +1,1417 @@
+<script>
+/* ==================================================================
+   Trang Quản lý hóa đơn điện tử PDF (ưu tiên số 1)
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = {
+    view: null,
+    items: [],
+    suppliers: [],
+    page: 1,
+    pageSize: 12,
+    q: '',
+    loai: '',
+    thang: '',
+    trangThai: '',
+    summary: null,
+    uploadLoai: 'DAU_VAO',
+    queue: [],
+    queueIndex: 0,
+    queueSaved: 0
+  };
+
+  var STATUS_LABEL = { HOAT_DONG: 'Đang sử dụng', NGUNG: 'Ngừng sử dụng' };
+  var SOURCE_LABEL = {
+    XML: 'XML gốc', PDF_TEXT: 'Text PDF / OCR', NHAP_TAY: 'Nhập tay', MIXED: 'Kết hợp XML + PDF'
+  };
+
+  function isLocalFile(fileId) { return /^file_\d+$/.test(String(fileId || '')); }
+  function previewUrl(inv) {
+    if (!inv || !inv.file_id) return '';
+    return isLocalFile(inv.file_id) ? '/files/' + inv.file_id : 'https://drive.google.com/file/d/' + inv.file_id + '/preview';
+  }
+  function downloadUrl(inv) {
+    if (!inv || !inv.file_id) return '';
+    return isLocalFile(inv.file_id) ? '/download/' + inv.file_id : 'https://drive.google.com/uc?export=download&id=' + inv.file_id;
+  }
+  function viewUrl(inv) {
+    if (!inv || !inv.file_id) return '';
+    return isLocalFile(inv.file_id) ? '/files/' + inv.file_id : 'https://drive.google.com/file/d/' + inv.file_id + '/view';
+  }
+  function maxPdfMb() {
+    var b = PM.state.boot || {};
+    return (b.settings && b.settings.maxPdfMb) || 10;
+  }
+
+  /* ---------------- Danh sách hàng hóa trên hóa đơn ---------------- */
+
+  function fmtQty(q) {
+    var n = Number(q) || 0;
+    if (Math.abs(n - Math.round(n)) < 0.0001) return String(Math.round(n));
+    return String(Math.round(n * 10000) / 10000).replace('.', ',');
+  }
+
+  function itemsSum(list) {
+    return Math.round((list || []).reduce(function (s, it) { return s + (Number(it.thanh_tien) || 0); }, 0));
+  }
+
+  /** Chữ ký danh sách hàng hóa để biết người dùng có sửa dòng nào không. */
+  function itemsSignature(arr) {
+    return JSON.stringify((arr || []).map(function (it) {
+      return [
+        String(it.ten_hang || '').trim(),
+        String(it.don_vi_tinh || '').trim(),
+        Math.round((Number(it.so_luong) || 0) * 10000) / 10000,
+        Math.round(Number(it.don_gia) || 0),
+        Math.round(Number(it.thanh_tien) || 0),
+        String(it.thue_suat || '').trim()
+      ];
+    }));
+  }
+
+  /** Câu thông báo ngắn gọn sau khi cộng tồn kho từ hóa đơn. */
+  function stockSummaryText(ss) {
+    if (!ss) return '';
+    var extra = [];
+    if (ss.created > 0) extra.push(ss.created + ' sản phẩm mới');
+    if (ss.merged) extra.push('đã gộp dòng trùng');
+    var tail = extra.length ? ' (' + extra.join(', ') + ')' : '';
+    var skipNote = '';
+    if (ss.skipped_count > 0) {
+      var names = (ss.skipped || []).map(function (s) { return s.ten_hang; }).filter(Boolean);
+      var shown = names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '');
+      skipNote = ' Đã tự bỏ qua ' + ss.skipped_count + ' món không liên quan' + (shown ? ' (' + shown + ')' : '') + '.';
+    }
+    if (ss.unchanged) {
+      return 'Phiếu nhập ' + ss.ma_phieu + ': hàng hóa nhập kho không thay đổi.' + skipNote;
+    }
+    if (ss.action === 'SYNC') {
+      return 'Đã đồng bộ phiếu nhập ' + ss.ma_phieu + ': ' + ss.items + ' mặt hàng đã cập nhật tồn kho' + tail + '.' + skipNote;
+    }
+    return 'Phiếu nhập ' + ss.ma_phieu + ': đã cộng tồn kho cho ' + ss.items + ' mặt hàng' + tail + '.' + skipNote;
+  }
+
+  var SKIP_NOTE = 'Lưu ý: dòng <b>phí giao hàng / vận chuyển / dịch vụ</b>, <b>hàng tặng / quà tặng</b>, <b>chiết khấu / giảm giá / khuyến mãi</b> hoặc <b>đơn giá 0đ</b> sẽ được tự động bỏ qua khi nhập kho (không tạo sản phẩm, không cộng tồn).';
+
+  var ITEM_SKIP_LABELS = {
+    DISCOUNT: 'Chiết khấu / giảm giá / khuyến mãi',
+    FEE: 'Phí giao hàng / vận chuyển / dịch vụ',
+    GIFT: 'Hàng tặng / quà tặng',
+    ZERO_PRICE: 'Đơn giá 0đ (hàng tặng / miễn phí)'
+  };
+
+  /** Nhận diện dòng không nhập kho (đồng bộ quy tắc với máy chủ). */
+  function itemSkipReason(it) {
+    var name = String(it && it.ten_hang || '').trim();
+    if (!name) return null;
+    var n = normKey(name);
+    var reason = '';
+    if (/\b(chiet khau|giam gia|khuyen mai|voucher|coupon|promo|uu dai|giam tru)\b/.test(n)) {
+      reason = 'DISCOUNT';
+    } else if (/\b(phi giao|phi van chuyen|phi van don|phi ship|phi dong goi|phi dong hang|phi boc|phi lap dat|phi dich vu|phi thu ho|phi khac|phi bao quan|phi luu kho|phi kiem dem|phi hang|phi ncc|phi thanh toan|phi chuyen khoan|phi quan ly|phi nen tang|phi ho tro|phi sua chua|phi bao tri|phi ve sinh|phi gui xe|phi do xe|phi tra hang|phi nhap hang|phi xuat hang|phi in an|phi chung tu|phi cod|cuoc giao|cuoc van chuyen|cuoc ship|van chuyen|chuyen phat|giao hang|ship|lap dat|boc xep|boc vac|phu thu|thu ho|dich vu)\b/.test(n)) {
+      reason = 'FEE';
+    } else if (/\b(hang tang|qua tang|tang kem|tang mien phi|hang bieu|qua bieu|hang cho khong|san pham tang|qua khuyen mai)\b/.test(n) ||
+               /(^| )tang (?!luc\b|can\b|cuong\b|nhiet\b|ap\b|sang\b|toc\b|de khang\b|sinh luc\b)/.test(n)) {
+      reason = 'GIFT';
+    } else {
+      var price = Math.round(Number(it.don_gia) || 0);
+      var amount = Math.round(Number(it.thanh_tien) || 0);
+      if (price <= 0 && amount <= 0) reason = 'ZERO_PRICE';
+    }
+    return reason ? { reason: reason, label: ITEM_SKIP_LABELS[reason] || reason } : null;
+  }
+
+  function itemSkipNoteHtml(it) {
+    var sk = itemSkipReason(it);
+    return sk ? 'Không nhập kho · ' + sk.label : '';
+  }
+
+  function normalizeClientItems(arr) {
+    return (Array.isArray(arr) ? arr : []).map(function (it) {
+      it = it || {};
+      var qty = Number(it.so_luong) || 0;
+      var price = Math.round(Number(it.don_gia) || 0);
+      var hasAmount = it.thanh_tien !== undefined && it.thanh_tien !== null && it.thanh_tien !== '';
+      return {
+        ten_hang: String(it.ten_hang || '').trim(),
+        don_vi_tinh: String(it.don_vi_tinh || '').trim(),
+        so_luong: qty,
+        don_gia: price,
+        thanh_tien: hasAmount ? Math.round(Number(it.thanh_tien) || 0) : Math.round(qty * price),
+        thue_suat: String(it.thue_suat || '').trim(),
+        ma_sp: String(it.ma_sp || '').trim(),
+        ma_hang: String(it.ma_hang || '').trim()
+      };
+    });
+  }
+
+  function readOnlyItemsHtml(items, opts) {
+    if (!items || !items.length) return '';
+    opts = opts || {};
+    var sum = itemsSum(items);
+    var skipCount = items.filter(function (it) { return !!itemSkipReason(it); }).length;
+    return '<div class="mt-16"><div class="flex between wrap gap-8 mb-8"><div class="small strong flex gap-8 wrap">' + PM.icon('box', 15) + ' Hàng hóa trên hóa đơn <span class="badge badge-pink">' + items.length + ' dòng</span>' +
+      (skipCount ? '<span class="badge badge-amber" title="' + PM.escAttr(SKIP_NOTE.replace(/<[^>]+>/g, '')) + '">' + skipCount + ' dòng không nhập kho</span>' : '') + '</div>' +
+      '<div class="small muted">Tổng thành tiền: <b class="text-pink">' + PM.money(sum) + '</b></div></div>' +
+      '<div class="table-wrap"><table class="table inv-read-table"><thead><tr><th style="width:36px">#</th><th>Tên hàng hóa / dịch vụ</th><th>ĐVT</th><th class="num">Số lượng</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th><th class="num">VAT</th>' + (opts.canDelete ? '<th style="width:74px"></th>' : '') + '</tr></thead><tbody>' +
+      items.map(function (it, idx) {
+        var sk = itemSkipReason(it);
+        return '<tr><td class="muted">' + (idx + 1) + '</td><td><span class="cell-main">' + PM.h(it.ten_hang) + '</span>' +
+          (sk ? '<div><span class="badge badge-amber inv-skip-badge" title="Dòng này không được cộng vào tồn kho khi nhập hàng">Không nhập kho · ' + PM.h(sk.label) + '</span></div>' : '') +
+          (it.ma_sp ? '<div class="cell-sub">SP: ' + PM.h(it.ma_sp) + '</div>' : '') + '</td>' +
+          '<td>' + PM.h(it.don_vi_tinh || '—') + '</td><td class="num">' + PM.h(fmtQty(it.so_luong)) + '</td><td class="num">' + PM.money(it.don_gia) + '</td><td class="num"><b>' + PM.money(it.thanh_tien) + '</b></td><td class="num">' + PM.h(it.thue_suat || '—') + '</td>' +
+          (opts.canDelete ? '<td><button type="button" class="btn btn-danger-soft btn-sm inv-del-btn" data-del-item="' + idx + '" title="Xóa dòng này khỏi hóa đơn">' + PM.icon('trash', 14) + ' Xóa</button></td>' : '') +
+          '</tr>';
+      }).join('') + '</tbody></table></div></div>';
+  }
+
+  /** Bảng nhập/sửa hàng hóa dùng chung cho màn hình duyệt hóa đơn & sửa hóa đơn. */
+  function createItemsEditor(root, initialItems, opts) {
+    if (typeof opts === 'function') opts = { onChange: opts };
+    opts = opts || {};
+    var list = normalizeClientItems(initialItems || []);
+    var lastTotal = itemsSum(list);
+
+    function total() { return itemsSum(list); }
+
+    function rowsHtml() {
+      if (!list.length) {
+        return '<tr><td colspan="8" class="inv-items-empty">Chưa đọc được dòng hàng hóa nào từ hóa đơn. Bạn có thể bấm <b>Thêm dòng</b> để nhập tay theo hóa đơn gốc (hệ thống không tự đoán).</td></tr>';
+      }
+      return list.map(function (it, idx) {
+        return '<tr data-row="' + idx + '">' +
+          '<td class="muted">' + (idx + 1) + '</td>' +
+          '<td><input class="input input-sm" data-f="ten_hang" data-idx="' + idx + '" value="' + PM.escAttr(it.ten_hang) + '" placeholder="Tên hàng hóa / dịch vụ"><div class="inv-skip-note" data-skip-note="' + idx + '"></div></td>' +
+          '<td><input class="input input-sm" data-f="don_vi_tinh" data-idx="' + idx + '" value="' + PM.escAttr(it.don_vi_tinh) + '" placeholder="Gói..."></td>' +
+          '<td><input type="number" min="0" step="any" class="input input-sm num" data-f="so_luong" data-idx="' + idx + '" value="' + (it.so_luong || '') + '" placeholder="0"></td>' +
+          '<td><input type="number" min="0" step="1000" class="input input-sm num" data-f="don_gia" data-idx="' + idx + '" value="' + (it.don_gia || '') + '" placeholder="0"></td>' +
+          '<td><input type="number" min="0" step="1000" class="input input-sm num" data-f="thanh_tien" data-idx="' + idx + '" value="' + (it.thanh_tien || '') + '" placeholder="0"></td>' +
+          '<td><input class="input input-sm num" data-f="thue_suat" data-idx="' + idx + '" value="' + PM.escAttr(it.thue_suat) + '" placeholder="0%"></td>' +
+          '<td><button type="button" class="btn btn-danger-soft btn-sm inv-del-btn" data-del="' + idx + '" title="Xóa dòng này" aria-label="Xóa dòng ' + (idx + 1) + '">' + PM.icon('trash', 14) + ' Xóa</button></td>' +
+          '</tr>';
+      }).join('');
+    }
+
+    function syncRowAmount(idx, fromQtyPrice) {
+      var it = list[idx];
+      if (!it) return;
+      if (fromQtyPrice) {
+        it.thanh_tien = Math.round((Number(it.so_luong) || 0) * (Number(it.don_gia) || 0));
+        var amtEl = root.querySelector('input[data-f="thanh_tien"][data-idx="' + idx + '"]');
+        if (amtEl) amtEl.value = it.thanh_tien || '';
+      }
+      var totEl = root.querySelector('[data-total]');
+      if (totEl) totEl.textContent = PM.money(total());
+    }
+
+    function emit(changed) {
+      var t = total();
+      var prev = lastTotal;
+      var delta = t - lastTotal;
+      lastTotal = t;
+      if (opts.onChange) opts.onChange(list.slice(), t, { changed: !!changed, delta: delta, prevTotal: prev });
+    }
+
+    function onInput(e) {
+      var el = e.target;
+      if (!el || !el.getAttribute) return;
+      var f = el.getAttribute('data-f');
+      if (!f) return;
+      var idx = Number(el.getAttribute('data-idx'));
+      var it = list[idx];
+      if (!it) return;
+      if (f === 'so_luong') { it.so_luong = Math.max(0, Number(el.value) || 0); syncRowAmount(idx, true); }
+      else if (f === 'don_gia') { it.don_gia = Math.max(0, Math.round(Number(el.value) || 0)); syncRowAmount(idx, true); }
+      else if (f === 'thanh_tien') { it.thanh_tien = Math.max(0, Math.round(Number(el.value) || 0)); syncRowAmount(idx, false); }
+      else if (f === 'thue_suat') { it.thue_suat = String(el.value || '').trim(); }
+      else { it[f] = String(el.value || '').trim(); }
+      refreshSkipUi();
+      emit(true);
+    }
+
+    function onClick(e) {
+      if (!e.target.closest) return;
+      var del = e.target.closest('[data-del]');
+      if (del) {
+        var idx = Number(del.getAttribute('data-del'));
+        list.splice(idx, 1);
+        render(true);
+        return;
+      }
+      if (e.target.closest('[data-clear]')) {
+        if (!list.length) return;
+        PM.confirmDialog({
+          title: 'Xóa tất cả dòng hàng hóa?', okText: 'Xóa tất cả', danger: true, icon: 'trash',
+          message: 'Bạn có chắc muốn xóa toàn bộ <b>' + list.length + '</b> dòng hàng hóa khỏi hóa đơn này? Thay đổi chỉ được lưu khi bạn bấm <b>Lưu</b>.'
+        }).then(function (ok) {
+          if (!ok) return;
+          list = [];
+          render(true);
+        });
+        return;
+      }
+      if (e.target.closest('[data-add]')) {
+        list.push({ ten_hang: '', don_vi_tinh: '', so_luong: 1, don_gia: 0, thanh_tien: 0, thue_suat: '', ma_sp: '', ma_hang: '' });
+        render(true);
+        var inputs = root.querySelectorAll('input[data-f="ten_hang"]');
+        if (inputs.length) inputs[inputs.length - 1].focus();
+      }
+    }
+
+    function refreshSkipUi() {
+      var skipped = 0;
+      list.forEach(function (it, idx) {
+        var note = root.querySelector('[data-skip-note="' + idx + '"]');
+        var text = itemSkipNoteHtml(it);
+        if (note && note.textContent !== text) note.textContent = text;
+        if (text) skipped++;
+      });
+      var countEl = root.querySelector('[data-skip-count]');
+      if (countEl) {
+        var countText = skipped ? (skipped + ' dòng sẽ tự động không nhập kho') : '';
+        if (countEl.getAttribute('data-text') !== countText) {
+          countEl.setAttribute('data-text', countText);
+          countEl.innerHTML = countText ? PM.icon('info', 13) + ' ' + countText : '';
+        }
+      }
+    }
+
+    function render(changed) {
+      root.innerHTML = '<div class="inv-items">' +
+        '<div class="inv-items-head">' +
+          '<div><div class="small strong">Hàng hóa trên hóa đơn <span class="badge badge-pink" data-count>' + list.length + ' dòng</span></div>' +
+          '<div class="small muted" style="margin-top:2px">Đối chiếu với file PDF gốc; sửa trực tiếp nếu cần. Thành tiền tự tính lại khi đổi số lượng / đơn giá.</div></div>' +
+          '<div class="flex gap-8 wrap">' +
+            (list.length ? '<button type="button" class="btn btn-danger-soft btn-sm" data-clear>' + PM.icon('trash', 14) + ' Xóa tất cả</button>' : '') +
+            '<button type="button" class="btn btn-soft btn-sm" data-add>' + PM.icon('plus', 14) + ' Thêm dòng</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="table-wrap"><table class="table inv-items-table"><thead><tr>' +
+          '<th style="width:34px">#</th><th>Tên hàng hóa / dịch vụ</th><th style="width:92px">ĐVT</th>' +
+          '<th class="num" style="width:88px">Số lượng</th><th class="num" style="width:108px">Đơn giá (đ)</th>' +
+          '<th class="num" style="width:112px">Thành tiền (đ)</th><th style="width:62px">VAT</th><th style="width:74px"></th>' +
+        '</tr></thead><tbody>' + rowsHtml() + '</tbody></table></div>' +
+        '<div class="inv-items-foot"><span class="inv-skip-count small" data-skip-count></span><span>Tổng thành tiền hàng hóa: <b class="text-pink" data-total>' + PM.money(total()) + '</b></span></div>' +
+      '</div>';
+      var box = root.querySelector('.inv-items');
+      box.addEventListener('input', onInput);
+      box.addEventListener('click', onClick);
+      refreshSkipUi();
+      emit(!!changed);
+    }
+
+    render();
+    return {
+      getItems: function () { return normalizeClientItems(list); },
+      setItems: function (arr) { list = normalizeClientItems(arr || []); render(); },
+      total: total,
+      validate: function (strict) {
+        var out = [];
+        for (var i = 0; i < list.length; i++) {
+          var it = list[i];
+          var name = String(it.ten_hang || '').trim();
+          var qty = Number(it.so_luong) || 0, price = Number(it.don_gia) || 0, amount = Number(it.thanh_tien) || 0;
+          if (!name) {
+            if (qty || price || amount) return { error: 'Dòng ' + (i + 1) + ' chưa có tên hàng hóa. Vui lòng nhập tên hoặc xóa dòng trống.' };
+            continue;
+          }
+          var skipInfo = itemSkipReason({ ten_hang: name, don_gia: price, thanh_tien: amount });
+          if (!skipInfo && (qty < 0 || price < 0 || amount < 0)) return { error: 'Dòng ' + (i + 1) + ' ("' + name + '") có giá trị âm không hợp lệ.' };
+          if (strict && !skipInfo) {
+            if (!(qty > 0)) return { error: 'Dòng ' + (i + 1) + ' ("' + name + '") chưa có số lượng hợp lệ để tạo phiếu nhập.' };
+            if (Math.abs(qty - Math.round(qty)) > 0.0001) {
+              return { error: 'Dòng ' + (i + 1) + ' ("' + name + '") có số lượng ' + fmtQty(qty) + ' chưa phải số nguyên. Kho quản lý theo đơn vị nguyên — hãy làm tròn hoặc bỏ chọn tạo phiếu nhập.' };
+            }
+          }
+          out.push({ ten_hang: name, don_vi_tinh: it.don_vi_tinh, so_luong: qty, don_gia: price, thanh_tien: amount, thue_suat: it.thue_suat, ma_sp: it.ma_sp, ma_hang: it.ma_hang });
+        }
+        return { items: out };
+      }
+    };
+  }
+
+  function normKey(s) {
+    return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  /** Tìm nhà cung cấp trùng khớp theo MST hoặc tên chính xác (không đoán mò). */
+  function guessSupplierId(mst, name) {
+    var d = String(mst || '').replace(/\D+/g, '');
+    var list = S.suppliers || [];
+    if (d.length >= 8) {
+      for (var i = 0; i < list.length; i++) {
+        if (String(list[i].ma_so_thue || '').replace(/\D+/g, '') === d) return list[i].ma_ncc;
+      }
+    }
+    var nk = normKey(name);
+    if (nk.length >= 4) {
+      for (var j = 0; j < list.length; j++) {
+        if (normKey(list[j].ten_ncc) === nk) return list[j].ma_ncc;
+      }
+    }
+    return '';
+  }
+
+  /** Gợi ý đồng bộ Tiền trước thuế theo tổng thành tiền hàng hóa. */
+  function bindPreTaxSync(hintEl, getTotal, getPreValue, setPreValue) {
+    var total = getTotal();
+    var preRaw = String(getPreValue() || '').trim();
+    if (!total) { hintEl.innerHTML = ''; return; }
+    if (!preRaw) { setPreValue(total); hintEl.innerHTML = ''; return; }
+    var pre = Number(preRaw) || 0;
+    if (Math.abs(pre - total) > 1) {
+      hintEl.innerHTML = '<div class="alert-box alert-warning">' + PM.icon('alert', 16) +
+        '<div class="flex between wrap gap-8" style="flex:1"><span>Tổng thành tiền hàng hóa (<b>' + PM.money(total) + '</b>) khác Tiền trước thuế đang nhập (<b>' + PM.money(pre) + '</b>). Kiểm tra lại nếu hóa đơn có chiết khấu / phí khác.</span>' +
+        '<button type="button" class="btn btn-soft btn-sm" data-sync-pre>Dùng tổng này</button></div></div>';
+      var btn = hintEl.querySelector('[data-sync-pre]');
+      if (btn) btn.addEventListener('click', function () { setPreValue(total); hintEl.innerHTML = ''; });
+    } else {
+      hintEl.innerHTML = '<div class="small muted flex gap-8">' + PM.icon('check', 14) + '<span>Tổng thành tiền hàng hóa khớp với Tiền trước thuế (' + PM.money(total) + ').</span></div>';
+    }
+  }
+
+  /* ---------------- Trang chính ---------------- */
+
+  function render(view, params) {
+    S.view = view;
+    if (params && params.loai) S.loai = params.loai;
+    if (params && params.thang) S.thang = params.thang;
+    view.innerHTML =
+      '<div class="card card-pad mb-16" style="background:linear-gradient(135deg,#FFF7FA 0%,#FFEAF2 100%);border-color:var(--pink)">' +
+        '<div class="flex between wrap gap-12">' +
+          '<div class="flex gap-12">' +
+            '<div style="width:48px;height:48px;border-radius:16px;background:linear-gradient(135deg,#F8C8DC,#E88EAD);color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 8px 18px rgba(232,142,173,.35)">' + PM.icon('file', 24) + '</div>' +
+            '<div><h3 style="font-size:17px">Kho hóa đơn điện tử</h3>' +
+            '<p class="small muted" style="max-width:620px;margin-top:2px">Kéo thả nhiều file PDF cùng lúc. Hệ thống tự đọc số hóa đơn, ngày lập, nhà cung cấp, tiền thuế… ưu tiên XML gốc, tự đọc lớp văn bản PDF, chỉ dùng OCR dự phòng cho PDF scan, <b>không tự đoán</b> — bạn luôn được xem lại trước khi lưu. File gốc được lưu an toàn theo từng tháng (YYYY-MM), không bị ghi đè.</p></div>' +
+          '</div>' +
+          '<button class="btn btn-primary btn-lg" id="inv-upload-btn">' + PM.icon('upload', 18) + ' Tải hóa đơn PDF lên</button>' +
+        '</div>' +
+      '</div>' +
+      '<div class="stat-grid mb-16" id="inv-summary"><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div></div>' +
+      '<div class="card card-pad">' +
+        '<div class="toolbar">' +
+          '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="inv-q" placeholder="Tìm số hóa đơn, mã nội bộ, nhà cung cấp, MST..." value="' + PM.h(S.q) + '"></div>' +
+          '<select class="input input-sm" id="inv-loai" style="width:auto">' +
+            '<option value="">Tất cả loại</option><option value="DAU_VAO">Hóa đơn đầu vào</option><option value="DAU_RA">Hóa đơn đầu ra</option>' +
+          '</select>' +
+          '<input type="month" class="input input-sm" id="inv-thang" style="width:auto" title="Lọc theo tháng lập hóa đơn">' +
+          '<select class="input input-sm" id="inv-status" style="width:auto">' +
+            '<option value="">Tất cả trạng thái</option><option value="HOAT_DONG">Đang sử dụng</option><option value="NGUNG">Ngừng sử dụng</option>' +
+          '</select>' +
+          '<button class="btn btn-ghost btn-sm" id="inv-clear">' + PM.icon('x', 14) + ' Xóa lọc</button>' +
+          '<div class="toolbar-spacer"></div>' +
+          (PM.state.boot && PM.state.boot.can && PM.state.boot.can.admin
+            ? '<button class="btn btn-outline btn-sm" id="inv-organize" title="Đưa file hóa đơn cũ vào thư mục con theo tháng (YYYY-MM)">' + PM.icon('folder', 15) + ' Sắp xếp theo tháng</button>' : '') +
+          '<button class="btn btn-outline btn-sm" id="inv-refresh">' + PM.icon('refresh', 15) + ' Làm mới</button>' +
+        '</div>' +
+        '<div id="inv-list">' + PM.loadingHtml('Đang tải danh sách hóa đơn...') + '</div>' +
+      '</div>';
+
+    view.querySelector('#inv-upload-btn').addEventListener('click', openUploadSetup);
+    view.querySelector('#inv-refresh').addEventListener('click', function () { loadList(); refreshBootCount(); });
+    var orgBtn = view.querySelector('#inv-organize');
+    if (orgBtn) orgBtn.addEventListener('click', function () {
+      PM.confirmDialog({
+        title: 'Sắp xếp file theo tháng',
+        message: 'Chuyển các file PDF hóa đơn hiện đang nằm trực tiếp trong <b>HOA_DON_DAU_VAO</b> / <b>HOA_DON_DAU_RA</b> vào thư mục con theo tháng lập (<b>YYYY-MM</b>). File gốc không bị xóa; chỉ đổi vị trí lưu trữ cho gọn gàng.',
+        okText: 'Sắp xếp ngay'
+      }).then(function (yes) {
+        if (!yes) return;
+        orgBtn.disabled = true;
+        orgBtn.textContent = 'Đang sắp xếp...';
+        return PM.call('invoices.organizeFolders', {}).then(function (r) {
+          PM.toast('Đã chuyển ' + r.moved + ' file vào thư mục theo tháng (' + r.skipped + ' đã đúng chỗ).', 'success', 4000);
+        }).catch(function (e) {
+          PM.toast(PM.errorMessage(e), 'error', 4500);
+        }).then(function () {
+          orgBtn.disabled = false;
+          orgBtn.innerHTML = PM.icon('folder', 15) + ' Sắp xếp theo tháng';
+        });
+      });
+    });
+    var qInp = view.querySelector('#inv-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.q = qInp.value.trim(); S.page = 1; loadList(); }, 300));
+    var loaiSel = view.querySelector('#inv-loai'); loaiSel.value = S.loai;
+    loaiSel.addEventListener('change', function () { S.loai = loaiSel.value; S.page = 1; loadList(); });
+    var thangInp = view.querySelector('#inv-thang'); thangInp.value = S.thang;
+    thangInp.addEventListener('change', function () { S.thang = thangInp.value; S.page = 1; loadList(); });
+    var stSel = view.querySelector('#inv-status'); stSel.value = S.trangThai;
+    stSel.addEventListener('change', function () { S.trangThai = stSel.value; S.page = 1; loadList(); });
+    view.querySelector('#inv-clear').addEventListener('click', function () {
+      S.q = ''; S.loai = ''; S.thang = ''; S.trangThai = ''; S.page = 1;
+      qInp.value = ''; loaiSel.value = ''; thangInp.value = ''; stSel.value = '';
+      loadList();
+    });
+
+    loadSuppliers();
+    loadList();
+  }
+
+  function refreshBootCount() { PM.refreshBoot(); }
+
+  function loadSuppliers() {
+    return PM.fetchAll('suppliers.list', { includeHidden: 1 }).then(function (list) { S.suppliers = list || []; }).catch(function () { S.suppliers = []; });
+  }
+
+  function loadList() {
+    var listEl = document.getElementById('inv-list');
+    if (!listEl) return;
+    var payload = { q: S.q, loai: S.loai, thang: S.thang, trang_thai: S.trangThai, page: S.page, pageSize: S.pageSize };
+    PM.call('invoices.list', payload).then(function (data) {
+      S.items = data.items || [];
+      S.summary = data.summary;
+      if (data.page && data.page !== S.page) S.page = data.page;
+      renderSummary(data.summary);
+      renderList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = '<div class="empty"><div class="empty-icon">' + PM.icon('alert', 26) + '</div><h4>Không tải được danh sách</h4><p>' + PM.h(PM.errorMessage(e)) + '</p></div>';
+    });
+  }
+
+  function renderSummary(s) {
+    var el = document.getElementById('inv-summary');
+    if (!el || !s) return;
+    el.innerHTML =
+      '<div class="kpi pink"><div class="kpi-icon">' + PM.icon('file', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng hóa đơn</div><div class="kpi-value">' + PM.num(s.count) + '</div><div class="kpi-sub">Đang lọc theo điều kiện hiện tại</div></div></div>' +
+      '<div class="kpi blue"><div class="kpi-icon">' + PM.icon('download', 20) + '</div><div class="kpi-body"><div class="kpi-label">Hóa đơn đầu vào</div><div class="kpi-value">' + PM.num(s.inputCount) + '</div><div class="kpi-sub">Tổng: <b>' + PM.money(s.inputTotal) + '</b></div></div></div>' +
+      '<div class="kpi green"><div class="kpi-icon">' + PM.icon('upload', 20) + '</div><div class="kpi-body"><div class="kpi-label">Hóa đơn đầu ra</div><div class="kpi-value">' + PM.num(s.outputCount) + '</div><div class="kpi-sub">Tổng: <b>' + PM.money(s.outputTotal) + '</b></div></div></div>' +
+      '<div class="kpi amber"><div class="kpi-icon">' + PM.icon('coins', 20) + '</div><div class="kpi-body"><div class="kpi-label">Thuế GTGT</div><div class="kpi-value">' + PM.money(s.taxTotal) + '</div><div class="kpi-sub">' + (s.missingFile > 0 ? '<span class="text-red"><b>' + s.missingFile + '</b> hóa đơn thiếu file</span>' : 'Tất cả đều có file gốc') + '</div></div></div>';
+  }
+
+  function renderList(listEl, data) {
+    if (!data.items.length) {
+      var filtered = S.q || S.loai || S.thang || S.trangThai;
+      listEl.innerHTML = '<div class="empty"><div class="empty-icon">' + PM.icon('file', 28) + '</div><h4>' + (filtered ? 'Không tìm thấy hóa đơn phù hợp' : 'Chưa có hóa đơn nào') + '</h4>' +
+        '<p>' + (filtered ? 'Thử xóa bộ lọc hoặc tìm bằng từ khóa khác.' : 'Hãy tải lên các file PDF hóa đơn đầu tiên của bạn.') + '</p>' +
+        '<button class="btn btn-primary mt-12" onclick="document.getElementById(\'inv-upload-btn\').click()">' + PM.icon('upload', 16) + ' Tải hóa đơn PDF lên</button></div>';
+      return;
+    }
+    var isAdmin = PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin;
+    var html = '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Mã nội bộ</th><th>Loại</th><th>Số hóa đơn</th><th>Ngày lập</th><th>Người bán / NCC</th>' +
+      '<th class="num">Tổng thanh toán</th><th>File gốc</th><th>Trạng thái</th><th></th></tr></thead><tbody>' +
+      data.items.map(function (i) {
+        var num = '<span class="cell-main">' + PM.h(i.so_hoa_don || '—') + '</span><div class="cell-sub">' + (i.ky_hieu ? 'Ký hiệu ' + PM.h(i.ky_hieu) : 'Chưa có ký hiệu') + (i.mau_so ? ' · Mẫu ' + PM.h(i.mau_so) : '') + '</div>';
+        var seller = '<span class="cell-main">' + PM.h(i.ten_nha_cung_cap || '—') + '</span><div class="cell-sub">' + (i.ma_so_thue_nban ? 'MST: ' + PM.h(i.ma_so_thue_nban) : 'Chưa có MST') + '</div>';
+        var total = '<span class="cell-main">' + PM.money(i.tong_tien_thanh_toan) + '</span><div class="cell-sub">Trước thuế ' + PM.money(i.tong_tien_truoc_thue) + ' · Thuế ' + PM.money(i.tien_thue) + '</div>' +
+          (i.so_mat_hang ? '<div class="cell-sub"><b>' + i.so_mat_hang + '</b> mặt hàng</div>' : '');
+        var file = i.co_file
+          ? '<span class="badge badge-green badge-dot">Có file</span>'
+          : '<span class="badge badge-red badge-dot">Thiếu file</span>';
+        var mainBtn = i.co_file
+          ? '<button class="btn btn-soft btn-sm" data-view="' + PM.h(i.ma_hoa_don_noi_bo) + '">' + PM.icon('eye', 14) + ' Xem</button>'
+          : '<button class="btn btn-soft btn-sm" data-edit="' + PM.h(i.ma_hoa_don_noi_bo) + '">' + PM.icon('edit', 14) + ' Sửa</button>';
+        var stockCell = i.ma_phieu_nhap
+          ? '<div class="cell-sub">Phiếu nhập: <b>' + PM.h(i.ma_phieu_nhap) + '</b></div>'
+          : (i.loai === 'DAU_VAO' && i.trang_thai !== 'NGUNG' && i.so_mat_hang ? '<div class="cell-sub"><span class="badge badge-amber">Chưa nhập kho</span></div>' : '');
+        return '<tr class="' + (i.trang_thai === 'NGUNG' ? 'row-out' : '') + '">' +
+          '<td><span class="cell-main">' + PM.h(i.ma_hoa_don_noi_bo) + '</span>' + (i.nguon_trich_xuat ? '<div class="cell-sub">' + PM.h(SOURCE_LABEL[i.nguon_trich_xuat] || i.nguon_trich_xuat) + '</div>' : '') +
+            stockCell + '</td>' +
+          '<td>' + (i.loai === 'DAU_VAO' ? '<span class="badge badge-blue">Đầu vào</span>' : '<span class="badge badge-pink">Đầu ra</span>') + '</td>' +
+          '<td>' + num + '</td>' +
+          '<td class="nowrap">' + PM.dateVn(i.ngay_lap) + '</td>' +
+          '<td>' + seller + '</td>' +
+          '<td class="num">' + total + '</td>' +
+          '<td>' + file + '</td>' +
+          '<td>' + (i.trang_thai === 'NGUNG' ? '<span class="badge badge-gray">Ngừng sử dụng</span>' : '<span class="badge badge-green">Đang sử dụng</span>') + '</td>' +
+          '<td class="actions">' + mainBtn +
+            (isAdmin ? '<button class="btn btn-outline btn-sm btn-icon" data-more="' + PM.h(i.ma_hoa_don_noi_bo) + '" title="Thêm thao tác" aria-label="Thêm thao tác">' + PM.icon('settings', 14) + '</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'hóa đơn');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.page = p; loadList(); });
+    listEl.querySelectorAll('[data-view]').forEach(function (b) {
+      b.addEventListener('click', function () { openDetail(b.getAttribute('data-view')); });
+    });
+    listEl.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.addEventListener('click', function () { openEdit(b.getAttribute('data-edit')); });
+    });
+    listEl.querySelectorAll('[data-more]').forEach(function (b) {
+      b.addEventListener('click', function () { openActions(b.getAttribute('data-more')); });
+    });
+  }
+
+  /* ---------------- Xem chi tiết hóa đơn ---------------- */
+
+  function metaRowsHtml(i) {
+    return '<div class="meta-row"><span class="mr-label">Mã nội bộ</span><span class="mr-value">' + PM.h(i.ma_hoa_don_noi_bo) + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Loại hóa đơn</span><span class="mr-value">' + (i.loai === 'DAU_VAO' ? 'Hóa đơn đầu vào' : 'Hóa đơn đầu ra') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Mẫu số / Ký hiệu</span><span class="mr-value">' + PM.h(i.mau_so || '—') + ' / ' + PM.h(i.ky_hieu || '—') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Số hóa đơn</span><span class="mr-value">' + PM.h(i.so_hoa_don || '—') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Ngày lập</span><span class="mr-value">' + PM.dateVn(i.ngay_lap) + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Người bán / NCC</span><span class="mr-value">' + PM.h(i.ten_nha_cung_cap || '—') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Mã số thuế</span><span class="mr-value">' + PM.h(i.ma_so_thue_nban || '—') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Tiền trước thuế</span><span class="mr-value">' + PM.money(i.tong_tien_truoc_thue) + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Thuế GTGT</span><span class="mr-value">' + PM.money(i.tien_thue) + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Tổng thanh toán</span><span class="mr-value text-pink" style="font-size:15px">' + PM.money(i.tong_tien_thanh_toan) + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Trạng thái</span><span class="mr-value">' + (i.trang_thai === 'NGUNG' ? '<span class="badge badge-gray">Ngừng sử dụng</span>' : '<span class="badge badge-green">Đang sử dụng</span>') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Nguồn dữ liệu</span><span class="mr-value">' + PM.h(SOURCE_LABEL[i.nguon_trich_xuat] || i.nguon_trich_xuat || 'Nhập tay') + (i.do_tin_cay ? ' · ' + PM.num(i.do_tin_cay) + '%' : '') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Tên file lưu trữ</span><span class="mr-value" style="font-size:12px">' + PM.h(i.ten_file || '—') + '</span></div>' +
+      '<div class="meta-row"><span class="mr-label">Hàng hóa trên hóa đơn</span><span class="mr-value">' + (i.so_mat_hang ? '<b>' + i.so_mat_hang + '</b> dòng' : '—') + '</span></div>' +
+      (i.ma_phieu_nhap ? '<div class="meta-row"><span class="mr-label">Phiếu nhập đã tạo</span><span class="mr-value"><span class="badge badge-green">' + PM.h(i.ma_phieu_nhap) + '</span></span></div>' : '') +
+      (i.ghi_chu ? '<div class="mt-8"><div class="small muted mb-8" style="font-weight:600">Ghi chú</div><div style="font-size:13px;white-space:pre-wrap">' + PM.h(i.ghi_chu) + '</div></div>' : '');
+  }
+
+  function openDetail(ma) {
+    var m = PM.openModal({ size: 'xl', title: 'Chi tiết hóa đơn', icon: 'file', body: PM.loadingHtml('Đang tải hóa đơn...'), footer: false });
+    PM.call('invoices.get', { ma_hoa_don_noi_bo: ma }).then(function (i) {
+      var isAdmin = PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin;
+      m.el.querySelector('.modal-title span:last-child').textContent = 'Hóa đơn ' + (i.so_hoa_don || '') + ' · ' + i.ma_hoa_don_noi_bo;
+      var items = i.items || [];
+      var isInput = i.loai === 'DAU_VAO';
+      var isInputActive = isInput && i.trang_thai === 'HOAT_DONG';
+      var canEditItems = i.trang_thai === 'HOAT_DONG';
+      var canCreatePurchase = isInputActive && !i.ma_phieu_nhap && items.length > 0;
+      var stockNote = '';
+      if (isInputActive && !i.ma_phieu_nhap) {
+        stockNote = items.length
+          ? '<div class="alert-box alert-info mt-16">' + PM.icon('info', 16) + '<div>Hóa đơn này <b>chưa nhập kho</b>. Bấm <b>Tạo phiếu nhập từ hóa đơn</b> để cộng tồn kho ngay, hoặc bấm <b>Sửa thông tin</b> để thêm / sửa tên hàng hóa, số lượng, đơn giá, thành tiền — khi lưu sẽ tự tạo phiếu nhập &amp; cộng tồn kho. Bạn cũng có thể bấm <b>Xóa</b> ở từng dòng để bỏ món không cần lưu.<div class="mt-4">' + SKIP_NOTE + '</div></div></div>'
+          : '<div class="alert-box alert-info mt-16">' + PM.icon('info', 16) + '<div>Hóa đơn này chưa có danh sách hàng hóa. Bấm <b>Thêm hàng hóa &amp; nhập kho</b> để nhập tên hàng, số lượng, đơn giá, thành tiền — khi lưu, tồn kho sẽ được cập nhật tự động.</div></div>';
+      } else if (isInputActive && i.ma_phieu_nhap) {
+        stockNote = '<div class="alert-box alert-success mt-16">' + PM.icon('check', 16) + '<div>Hàng hóa đã được nhập kho theo phiếu <b>' + PM.h(i.ma_phieu_nhap) + '</b>. Nếu bạn sửa / thêm / xóa dòng hàng hóa và lưu, hệ thống sẽ tự động đồng bộ lại phiếu nhập, tồn kho và công nợ nhà cung cấp.<div class="mt-4">' + SKIP_NOTE + '</div></div></div>';
+      }
+      m.body.innerHTML = '<div class="inv-viewer">' +
+        '<div class="inv-frame-wrap">' +
+          (i.file_id
+            ? '<iframe class="inv-frame" src="' + PM.h(previewUrl(i)) + '" title="Xem trước hóa đơn ' + PM.h(i.so_hoa_don) + '"></iframe>'
+            : '<div class="empty"><div class="empty-icon">' + PM.icon('file', 28) + '</div><h4>Không có file đính kèm</h4><p>File gốc đã được xóa liên kết khỏi hóa đơn này (file PDF gốc vẫn còn trong kho lưu trữ).</p></div>') +
+        '</div>' +
+        '<div><div class="inv-meta-box">' + metaRowsHtml(i) + '</div></div>' +
+        '</div>' +
+        readOnlyItemsHtml(items, { canDelete: canEditItems }) + stockNote;
+      var foot = '<button type="button" class="btn btn-outline" data-close>Đóng</button>';
+      if (i.file_id) {
+        foot += '<a class="btn btn-outline" href="' + PM.h(downloadUrl(i)) + '" target="_blank" rel="noopener" download>' + PM.icon('download', 16) + ' Tải PDF</a>';
+        if (!isLocalFile(i.file_id)) foot += '<a class="btn btn-outline" href="' + PM.h(viewUrl(i)) + '" target="_blank" rel="noopener">' + PM.icon('external', 15) + ' Mở file gốc</a>';
+      }
+      if (canCreatePurchase) foot += '<button type="button" class="btn btn-soft" id="detail-create-purchase">' + PM.icon('truck', 16) + ' Tạo phiếu nhập từ hóa đơn</button>';
+      if (isInputActive && !i.ma_phieu_nhap && !items.length) foot += '<button type="button" class="btn btn-soft" id="detail-add-stock">' + PM.icon('plus', 16) + ' Thêm hàng hóa &amp; nhập kho</button>';
+      foot += '<button type="button" class="btn btn-primary" id="detail-edit">' + PM.icon('edit', 16) + (isInputActive ? ' Sửa thông tin / hàng hóa' : ' Sửa thông tin') + '</button>';
+      m.foot = document.createElement('div');
+      m.foot.className = 'modal-foot';
+      m.foot.innerHTML = foot;
+      m.el.querySelector('.modal').appendChild(m.foot);
+      m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+      m.el.querySelectorAll('[data-del-item]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          var idx = Number(btn.getAttribute('data-del-item'));
+          var target = items[idx];
+          if (!target) return;
+          var remaining = items.filter(function (_, k) { return k !== idx; });
+          var linkedInput = isInput && !!i.ma_phieu_nhap;
+          PM.confirmDialog({
+            title: 'Xóa dòng hàng hóa?', okText: 'Xóa dòng', danger: true, icon: 'trash',
+            message: 'Xóa <b>' + PM.h(target.ten_hang || ('Dòng ' + (idx + 1))) + '</b> khỏi hóa đơn này?' +
+              (linkedInput ? '<br><br>Hóa đơn đã nhập kho theo phiếu <b>' + PM.h(i.ma_phieu_nhap) + '</b> — hệ thống sẽ tự đồng bộ lại tồn kho, giá nhập và công nợ NCC.' : '')
+          }).then(function (ok) {
+            if (!ok) return;
+            var payload = { ma_hoa_don_noi_bo: ma, items: remaining };
+            if (linkedInput && i.trang_thai === 'HOAT_DONG') payload.syncPurchase = true;
+            PM.call('invoices.update', payload).then(function (saved) {
+              PM.toast(saved.stock_summary ? stockSummaryText(saved.stock_summary) : ('Đã xóa dòng hàng hóa khỏi hóa đơn.'), 'success', 6500);
+              m.close();
+              loadList();
+              refreshBootCount();
+              openDetail(ma);
+            }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error', 6500); });
+          });
+        });
+      });
+      m.el.querySelector('#detail-edit').addEventListener('click', function () { m.close(); openEdit(ma); });
+      var addStockBtn = m.el.querySelector('#detail-add-stock');
+      if (addStockBtn) addStockBtn.addEventListener('click', function () { m.close(); openEdit(ma, true); });
+      var cpBtn = m.el.querySelector('#detail-create-purchase');
+      if (cpBtn) cpBtn.addEventListener('click', function () {
+        PM.confirmDialog({
+          title: 'Tạo phiếu nhập từ hóa đơn?', okText: 'Tạo phiếu nhập & cộng kho', icon: 'truck',
+          message: 'Hệ thống sẽ tạo phiếu nhập hàng từ <b>' + items.length + '</b> dòng hàng hóa của hóa đơn <b>' + PM.h(i.so_hoa_don) + '</b>: cộng tồn kho, cập nhật giá nhập gần nhất' +
+            (i.ma_ncc ? ' và ghi công nợ cho nhà cung cấp đã liên kết' : '') + '.<br><br>Sản phẩm đã có (kể cả hơi khác tên / dấu) sẽ được <b>cộng dồn vào tồn kho hiện tại</b>; dòng trùng nhau sẽ tự gộp số lượng. Sản phẩm chưa có sẽ được tạo mới (giá bán tạm bằng giá nhập, bạn cập nhật lại sau).<br><br>' + SKIP_NOTE
+        }).then(function (ok) {
+          if (!ok) return;
+          PM.setBtnLoading(cpBtn, true);
+          PM.call('invoices.update', { ma_hoa_don_noi_bo: ma, createPurchase: true }).then(function (saved) {
+            PM.toast(stockSummaryText(saved.stock_summary) || ('Đã tạo phiếu nhập ' + (saved.ma_phieu_nhap || '') + ' và cộng tồn kho.'), 'success', 6000);
+            m.close();
+            loadList();
+            refreshBootCount();
+          }).catch(function (e) {
+            PM.setBtnLoading(cpBtn, false);
+            PM.toast(PM.errorMessage(e), 'error', 6000);
+          });
+        });
+      });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  /* ---------------- Sửa thông tin hóa đơn ---------------- */
+
+  function supplierOptions(selected) {
+    return '<option value="">— Không chọn —</option>' + S.suppliers.map(function (s) {
+      return '<option value="' + PM.h(s.ma_ncc) + '" ' + (selected === s.ma_ncc ? 'selected' : '') + '>' + PM.h(s.ten_ncc) + ' (' + PM.h(s.ma_ncc) + ')</option>';
+    }).join('');
+  }
+
+  function openEdit(ma, focusAdd) {
+    var m = PM.openModal({ size: 'lg', title: 'Sửa thông tin hóa đơn', icon: 'edit', body: PM.loadingHtml('Đang tải...'), footer: false });
+    PM.call('invoices.get', { ma_hoa_don_noi_bo: ma }).then(function (inv) {
+      var canChangeStatus = !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin);
+      var origItems = inv.items || [];
+      var origSig = itemsSignature(origItems);
+      var isInput = inv.loai === 'DAU_VAO';
+      var isLinked = !!inv.ma_phieu_nhap;
+      var stockBoxHtml = '';
+      if (isInput && inv.trang_thai !== 'NGUNG') {
+        if (isLinked) {
+          stockBoxHtml = '<div class="inv-purchase-box mt-12">' +
+            '<label class="checkbox-row"><input type="checkbox" id="ed-sync-purchase" checked> <span><b>Tự động đồng bộ phiếu nhập ' + PM.h(inv.ma_phieu_nhap) + '</b> &amp; tồn kho khi sửa / thêm hàng hóa</span></label>' +
+            '<div class="small muted mt-4">Hóa đơn này đã nhập kho theo phiếu <b>' + PM.h(inv.ma_phieu_nhap) + '</b>. Nếu bạn sửa tên hàng, số lượng, đơn giá, thành tiền hoặc thêm dòng mới rồi lưu, hệ thống sẽ tự động tính lại tồn kho, giá nhập gần nhất và công nợ nhà cung cấp. Không sửa hàng hóa thì phiếu nhập giữ nguyên. Dòng <b>phí giao hàng / hàng tặng / chiết khấu / đơn giá 0đ</b> tự động không nhập kho.</div>' +
+            '</div>';
+        } else {
+          var defaultChecked = origItems.length > 0;
+          stockBoxHtml = '<div class="inv-purchase-box mt-12" id="ed-purchase-box">' +
+            '<label class="checkbox-row"><input type="checkbox" id="ed-create-purchase" ' + (defaultChecked ? 'checked' : '') + '> <span><b>Tạo phiếu nhập hàng &amp; tự động cộng tồn kho</b> từ danh sách hàng hóa</span></label>' +
+            '<div class="small muted mt-4" id="ed-purchase-note"></div>' +
+            '<div class="field mt-8" id="ed-paid-wrap" style="max-width:300px;' + (defaultChecked ? '' : 'display:none') + '"><label>Đã thanh toán NCC (đ) — bỏ trống = trả đủ</label><input type="number" min="0" step="1000" class="input" id="ed-paid" placeholder="Mặc định trả đủ"></div>' +
+            '</div>';
+        }
+      }
+      m.body.innerHTML = '<div class="alert-box alert-info mb-12">' + PM.icon('info', 16) + '<div>Chỉ <b>thông tin</b> được cập nhật. File PDF gốc vẫn được giữ nguyên, không bị ghi đè.</div></div>' +
+        '<div id="ed-dup"></div>' +
+        '<div class="form-grid">' +
+          '<div class="field"><label>Mẫu số</label><input class="input" id="ed-mau" value="' + PM.escAttr(inv.mau_so) + '" placeholder="Ví dụ: 1/2025"></div>' +
+          '<div class="field"><label>Ký hiệu</label><input class="input" id="ed-ky" value="' + PM.escAttr(inv.ky_hieu) + '" placeholder="Ví dụ: C26TAA"></div>' +
+          '<div class="field"><label>Số hóa đơn <span class="req">*</span></label><input class="input" id="ed-so" value="' + PM.escAttr(inv.so_hoa_don) + '"></div>' +
+          '<div class="field"><label>Ngày lập <span class="req">*</span></label><input type="date" class="input" id="ed-ngay" value="' + PM.escAttr(inv.ngay_lap) + '"></div>' +
+          '<div class="field span-2"><label>Tên người bán / Nhà cung cấp</label><input class="input" id="ed-ten" value="' + PM.escAttr(inv.ten_nha_cung_cap) + '"></div>' +
+          '<div class="field"><label>Mã số thuế người bán</label><input class="input" id="ed-mst" value="' + PM.escAttr(inv.ma_so_thue_nban) + '"></div>' +
+          '<div class="field"><label>Liên kết nhà cung cấp</label><select class="input" id="ed-ncc">' + supplierOptions(inv.ma_ncc || '') + '</select></div>' +
+          '<div class="field"><label>Tổng tiền trước thuế (đ)</label><input type="number" min="0" step="1000" class="input" id="ed-truoc" value="' + (inv.tong_tien_truoc_thue || 0) + '"></div>' +
+          '<div class="field"><label>Thuế GTGT (đ)</label><input type="number" min="0" step="1000" class="input" id="ed-thue" value="' + (inv.tien_thue || 0) + '"></div>' +
+          '<div class="field"><label>Tổng tiền thanh toán (đ)</label><input type="number" min="0" step="1000" class="input" id="ed-tong" value="' + (inv.tong_tien_thanh_toan || 0) + '"></div>' +
+          '<div class="field"><label>Trạng thái' + (canChangeStatus ? '' : ' (chỉ quản trị viên được đổi)') + '</label><select class="input" id="ed-tt" ' + (canChangeStatus ? '' : 'disabled') + '><option value="HOAT_DONG" ' + (inv.trang_thai === 'HOAT_DONG' ? 'selected' : '') + '>Đang sử dụng</option><option value="NGUNG" ' + (inv.trang_thai === 'NGUNG' ? 'selected' : '') + '>Ngừng sử dụng</option></select></div>' +
+          '<div class="field span-all"><label>Ghi chú</label><textarea class="input" id="ed-ghichu" rows="2">' + PM.h(inv.ghi_chu || '') + '</textarea></div>' +
+        '</div>' +
+        '<div class="mt-16"><div id="ed-items"></div><div id="ed-items-hint" class="mt-8"></div></div>' +
+        stockBoxHtml +
+        '<div id="ed-alert" class="mt-12"></div>';
+      m.foot = document.createElement('div');
+      m.foot.className = 'modal-foot';
+      m.foot.innerHTML = '<button type="button" class="btn btn-outline" data-close>Hủy</button><button type="button" class="btn btn-primary" id="ed-save">' + PM.icon('save', 16) + ' Lưu thay đổi</button>';
+      m.el.querySelector('.modal').appendChild(m.foot);
+      m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+
+      function autoTotal() {
+        var truoc = Number(m.el.querySelector('#ed-truoc').value) || 0;
+        var thue = Number(m.el.querySelector('#ed-thue').value) || 0;
+        m.el.querySelector('#ed-tong').value = truoc + thue;
+      }
+      m.el.querySelector('#ed-truoc').addEventListener('input', autoTotal);
+      m.el.querySelector('#ed-thue').addEventListener('input', autoTotal);
+
+      var edHint = m.el.querySelector('#ed-items-hint');
+      var edCb = m.el.querySelector('#ed-create-purchase');
+      var edSyncCb = m.el.querySelector('#ed-sync-purchase');
+      var edPaidWrap = m.el.querySelector('#ed-paid-wrap');
+      var edPurchaseNote = m.el.querySelector('#ed-purchase-note');
+      var edBox = m.el.querySelector('#ed-purchase-box');
+      var edCbTouched = false;
+      var latestEdItems = origItems.slice();
+      function refreshPurchaseBox() {
+        if (!edCb) return;
+        var stockCount = latestEdItems.filter(function (it) { return !itemSkipReason(it); }).length;
+        if (!stockCount) {
+          if (!edCbTouched) edCb.checked = false;
+          edCb.disabled = true;
+        } else {
+          edCb.disabled = false;
+          if (!edCbTouched) edCb.checked = true;
+        }
+        if (edPaidWrap) edPaidWrap.style.display = edCb.checked ? '' : 'none';
+        if (edPurchaseNote) {
+          if (!stockCount) {
+            edPurchaseNote.innerHTML = 'Hiện chỉ có dòng <b>phí / hàng tặng / chiết khấu / đơn giá 0đ</b> — các dòng này tự động không nhập kho. Thêm dòng hàng hóa bình thường nếu muốn tạo phiếu nhập &amp; cộng tồn kho.';
+          } else {
+            edPurchaseNote.innerHTML = edCb.checked
+              ? 'Khi lưu, hệ thống sẽ tạo phiếu nhập &amp; <b>cộng dồn tồn kho</b> cho các mặt hàng trên (sản phẩm trùng / gần trùng tên được gộp vào sản phẩm đang có; sản phẩm chưa có sẽ tạo mới). Dùng nhà cung cấp đã liên kết để ghi công nợ (nếu có). Dòng <b>phí giao hàng / hàng tặng / chiết khấu / đơn giá 0đ</b> sẽ tự động không nhập kho.'
+              : 'Hóa đơn sẽ chỉ lưu thông tin &amp; hàng hóa, <b>chưa cộng vào kho</b>. Bạn có thể tạo phiếu nhập sau ở nút “Tạo phiếu nhập từ hóa đơn”.';
+          }
+        }
+        if (edBox) edBox.classList.toggle('is-off', !edCb.checked);
+      }
+      var edEditor = createItemsEditor(m.el.querySelector('#ed-items'), origItems, function (list, total, info) {
+        latestEdItems = list;
+        var preEl = m.el.querySelector('#ed-truoc');
+        if (list.length && info.changed && info.delta !== 0 && Math.abs((Number(preEl.value) || 0) - info.prevTotal) <= 1) {
+          preEl.value = total; autoTotal();
+        } else if (list.length && !String(preEl.value || '').trim()) {
+          preEl.value = total; autoTotal();
+        }
+        // Tự bật tạo phiếu nhập khi có hàng hóa nhập kho; tự tắt khi chỉ còn phí / hàng tặng
+        refreshPurchaseBox();
+        bindPreTaxSync(edHint, function () { return total; }, function () { return preEl.value; }, function (v) { preEl.value = v; autoTotal(); });
+      });
+      if (edCb) {
+        refreshPurchaseBox();
+        edCb.addEventListener('change', function () { edCbTouched = true; refreshPurchaseBox(); });
+      }
+      if (focusAdd) {
+        setTimeout(function () {
+          var addBtn = m.el.querySelector('#ed-items [data-add]');
+          if (addBtn && !origItems.length) addBtn.click();
+          var nameInputs = m.el.querySelectorAll('#ed-items input[data-f="ten_hang"]');
+          if (nameInputs.length) {
+            nameInputs[nameInputs.length - 1].focus();
+          } else if (addBtn) addBtn.focus();
+        }, 90);
+      }
+
+      var save = m.el.querySelector('#ed-save');
+      // Tự phát hiện trùng số hóa đơn / ký hiệu với hóa đơn khác đang hoạt động (bỏ qua chính hóa đơn này).
+      var edDupId = '';
+      var edDupTimer;
+      function edRead(k) {
+        var el = m.el.querySelector('#ed-' + k);
+        return el ? String(el.value || '').trim() : '';
+      }
+      function edRenderDup(res) {
+        var box = m.el.querySelector('#ed-dup');
+        if (res && res.duplicate) {
+          edDupId = res.invoice.ma_hoa_don_noi_bo;
+          box.innerHTML = '<div class="alert-box alert-danger mb-12">' + PM.icon('alert', 16) +
+            '<div><b>Trùng hóa đơn!</b> Số <b>' + PM.h(res.invoice.so_hoa_don) + '</b> (ký hiệu ' + PM.h(res.invoice.ky_hieu || '—') + ') đã tồn tại với mã <b>' + PM.h(res.invoice.ma_hoa_don_noi_bo) + '</b> — ' + PM.h(res.invoice.ten_nha_cung_cap || 'không rõ người bán') + '. Vui lòng sửa số hóa đơn / ký hiệu nếu đây không phải cùng một hóa đơn.</div></div>';
+        } else {
+          edDupId = '';
+          box.innerHTML = '';
+        }
+        save.disabled = !!edDupId;
+      }
+      function edCheckDup() {
+        var so = edRead('so');
+        var ky = edRead('ky');
+        var mau = edRead('mau');
+        if (!so) { edRenderDup(null); return; }
+        PM.call('invoices.checkDuplicate', { loai: inv.loai, so_hoa_don: so, ky_hieu: ky, mau_so: mau, excludeId: ma }).then(function (r) {
+          if (edRead('so') === so && edRead('ky') === ky && edRead('mau') === mau) edRenderDup(r);
+        }).catch(function () {});
+      }
+      ['so', 'ky', 'mau'].forEach(function (k) {
+        var el = m.el.querySelector('#ed-' + k);
+        if (!el) return;
+        el.addEventListener('input', function () { clearTimeout(edDupTimer); edDupTimer = setTimeout(edCheckDup, 500); });
+        el.addEventListener('blur', edCheckDup);
+      });
+      save.addEventListener('click', function () {
+        var so = m.el.querySelector('#ed-so').value.trim();
+        var ngay = m.el.querySelector('#ed-ngay').value;
+        if (!so) { PM.toast('Vui lòng nhập số hóa đơn.', 'warning'); return; }
+        if (!ngay) { PM.toast('Vui lòng chọn ngày lập.', 'warning'); return; }
+        if (edDupId) {
+          PM.toast('Số hóa đơn / ký hiệu bị trùng với ' + edDupId + '. Vui lòng sửa lại trước khi lưu.', 'warning', 4500);
+          return;
+        }
+        var archiveNow = m.el.querySelector('#ed-tt').value === 'NGUNG';
+        var createPurchase = !!(edCb && edCb.checked) && !archiveNow;
+        var itemsNow = normalizeClientItems(edEditor.getItems());
+        var itemsChanged = itemsSignature(itemsNow) !== origSig;
+        var syncPurchase = !!(edSyncCb && edSyncCb.checked) && itemsChanged && !archiveNow;
+        var strict = createPurchase || (isLinked && itemsChanged && !archiveNow);
+        var vItems = edEditor.validate(strict);
+        if (vItems.error) { PM.toast(vItems.error, 'warning', 5500); return; }
+        var stockCount = vItems.items.filter(function (it) { return !itemSkipReason(it); }).length;
+        if (createPurchase && !stockCount) { PM.toast('Chưa có dòng hàng hóa nào phù hợp để tạo phiếu nhập (chỉ có phí / hàng tặng / chiết khấu / đơn giá 0đ). Hãy thêm dòng hàng hóa hoặc bỏ tích tạo phiếu nhập.', 'warning', 5500); return; }
+        if (syncPurchase && !stockCount) { PM.toast('Hóa đơn đã nhập kho cần giữ lại ít nhất một dòng hàng hóa nhập kho (không tính phí / hàng tặng / chiết khấu / đơn giá 0đ). Hãy thêm dòng hoặc hủy phiếu nhập trước.', 'warning', 6000); return; }
+        var payload = {
+          ma_hoa_don_noi_bo: ma,
+          mau_so: m.el.querySelector('#ed-mau').value.trim(),
+          ky_hieu: m.el.querySelector('#ed-ky').value.trim(),
+          so_hoa_don: so,
+          ngay_lap: ngay,
+          ten_nha_cung_cap: m.el.querySelector('#ed-ten').value.trim(),
+          ma_so_thue_nban: m.el.querySelector('#ed-mst').value.trim(),
+          ma_ncc: m.el.querySelector('#ed-ncc').value,
+          tong_tien_truoc_thue: Number(m.el.querySelector('#ed-truoc').value) || 0,
+          tien_thue: Number(m.el.querySelector('#ed-thue').value) || 0,
+          tong_tien_thanh_toan: Number(m.el.querySelector('#ed-tong').value) || 0,
+          trang_thai: m.el.querySelector('#ed-tt').value,
+          ghi_chu: m.el.querySelector('#ed-ghichu').value.trim(),
+          items: vItems.items
+        };
+        if (createPurchase) {
+          payload.createPurchase = true;
+          var paidEl = m.el.querySelector('#ed-paid');
+          if (paidEl && String(paidEl.value).trim() !== '') payload.da_thanh_toan = Number(paidEl.value) || 0;
+        }
+        if (syncPurchase) payload.syncPurchase = true;
+        PM.setBtnLoading(save, true);
+        PM.call('invoices.update', payload).then(function (saved) {
+          PM.setBtnLoading(save, false);
+          if (saved && saved.stock_summary) {
+            PM.toast(stockSummaryText(saved.stock_summary), 'success', 6800);
+          } else if (createPurchase && saved && saved.ma_phieu_nhap) {
+            PM.toast('Đã cập nhật hóa đơn và tạo phiếu nhập ' + saved.ma_phieu_nhap + ' (đã cộng tồn kho, cập nhật giá nhập).', 'success', 5200);
+          } else if (isLinked && itemsChanged && edSyncCb && !edSyncCb.checked) {
+            PM.toast('Đã lưu hàng hóa trên hóa đơn (chưa đồng bộ phiếu nhập ' + inv.ma_phieu_nhap + ').', 'info', 5200);
+          } else {
+            PM.toast('Đã cập nhật thông tin hóa đơn.');
+          }
+          m.close();
+          loadList();
+          if (saved && saved.stock_summary || createPurchase) refreshBootCount();
+        }).catch(function (e) {
+          PM.setBtnLoading(save, false);
+          m.el.querySelector('#ed-alert').innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+          if (e.code === 'DUPLICATE_INVOICE') edCheckDup();
+        });
+      });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  /* ---------------- Thao tác thêm (ngừng dùng / khôi phục / xóa liên kết) ---------------- */
+
+  function openActions(ma) {
+    var inv = S.items.filter(function (x) { return x.ma_hoa_don_noi_bo === ma; })[0];
+    if (!inv) return;
+    var archived = inv.trang_thai === 'NGUNG';
+    var m = PM.openModal({
+      size: 'sm', title: 'Thao tác hóa đơn ' + ma, icon: 'settings',
+      body: '<div class="flex" style="flex-direction:column;gap:8px">' +
+        '<button type="button" class="btn btn-outline btn-block" data-act="edit">' + PM.icon('edit', 16) + ' Sửa thông tin</button>' +
+        (inv.file_id ? '<button type="button" class="btn btn-outline btn-block" data-act="view">' + PM.icon('eye', 16) + ' Xem hóa đơn gốc</button>' : '') +
+        (archived
+          ? '<button type="button" class="btn btn-soft btn-block" data-act="restore">' + PM.icon('refresh', 16) + ' Kích hoạt lại</button>'
+          : '<button type="button" class="btn btn-soft btn-block" data-act="archive">' + PM.icon('folder', 16) + ' Ngừng sử dụng (lưu trữ)</button>') +
+        (inv.file_id ? '<button type="button" class="btn btn-danger-soft btn-block" data-act="unlink">' + PM.icon('link', 16) + ' Xóa liên kết file (giữ file gốc)</button>' : '') +
+        '</div>' +
+        '<div class="alert-box alert-info mt-12">' + PM.icon('info', 16) + '<div>Hệ thống <b>không bao giờ xóa file PDF gốc</b>. Ngừng sử dụng chỉ ẩn hóa đơn khỏi kiểm tra trùng và báo cáo đang hoạt động.</div></div>'
+    });
+    m.body.querySelectorAll('[data-act]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var act = b.getAttribute('data-act');
+        m.close();
+        if (act === 'edit') openEdit(ma);
+        else if (act === 'view') openDetail(ma);
+        else if (act === 'archive') archiveFlow(inv);
+        else if (act === 'restore') restoreFlow(inv);
+        else if (act === 'unlink') unlinkFlow(inv);
+      });
+    });
+  }
+
+  function archiveFlow(inv) {
+    PM.promptDialog({
+      title: 'Ngừng sử dụng hóa đơn ' + inv.so_hoa_don, label: 'Lý do ngừng sử dụng (không bắt buộc)', required: false,
+      placeholder: 'Ví dụ: Hóa đơn bị thay thế, nhập trùng...', okText: 'Ngừng sử dụng', danger: true, icon: 'folder',
+      hint: 'Hóa đơn và file gốc vẫn được giữ lại, có thể kích hoạt lại bất cứ lúc nào.'
+    }).then(function (reason) {
+      if (reason === null) return;
+      PM.call('invoices.status', { ma_hoa_don_noi_bo: inv.ma_hoa_don_noi_bo, trang_thai: 'NGUNG', ly_do: reason || '' }).then(function () {
+        PM.toast('Đã chuyển hóa đơn sang trạng thái ngừng sử dụng.');
+        loadList();
+      }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+    });
+  }
+
+  function restoreFlow(inv) {
+    PM.call('invoices.status', { ma_hoa_don_noi_bo: inv.ma_hoa_don_noi_bo, trang_thai: 'HOAT_DONG' }).then(function () {
+      PM.toast('Đã kích hoạt lại hóa đơn ' + inv.so_hoa_don + '.');
+      loadList();
+    }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+  }
+
+  function unlinkFlow(inv) {
+    PM.confirmDialog({
+      title: 'Xóa liên kết file PDF?', danger: true, okText: 'Xóa liên kết', icon: 'link',
+      message: 'Hóa đơn <b>' + PM.h(inv.ma_hoa_don_noi_bo) + '</b> (số ' + PM.h(inv.so_hoa_don) + ') sẽ không còn liên kết tới file <b>' + PM.h(inv.ten_file || '') + '</b> và chuyển sang trạng thái ngừng sử dụng.<br><br><b>File PDF gốc vẫn được giữ nguyên</b> trong kho lưu trữ, không bị xóa.'
+    }).then(function (ok) {
+      if (!ok) return;
+      PM.call('invoices.unlink', { ma_hoa_don_noi_bo: inv.ma_hoa_don_noi_bo }).then(function () {
+        PM.toast('Đã xóa liên kết file. File PDF gốc vẫn được giữ an toàn.');
+        loadList();
+      }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+    });
+  }
+
+  /* ---------------- Tải lên nhiều PDF ---------------- */
+
+  function openUploadSetup() {
+    var maxMb = maxPdfMb();
+    var m = PM.openModal({
+      size: 'lg', title: 'Tải hóa đơn PDF lên', icon: 'upload',
+      body: '<div class="mb-12"><div class="small strong mb-8">1. Chọn loại hóa đơn</div>' +
+        '<div class="segmented" id="up-type">' +
+          '<button type="button" class="seg-btn ' + (S.uploadLoai === 'DAU_VAO' ? 'active' : '') + '" data-loai="DAU_VAO">' + PM.icon('download', 15) + ' Hóa đơn đầu vào (mua vào)</button>' +
+          '<button type="button" class="seg-btn ' + (S.uploadLoai === 'DAU_RA' ? 'active' : '') + '" data-loai="DAU_RA">' + PM.icon('upload', 15) + ' Hóa đơn đầu ra (bán ra)</button>' +
+        '</div></div>' +
+        '<div class="small strong mb-8">2. Chọn file PDF (có thể chọn nhiều file cùng lúc)</div>' +
+        '<div class="dropzone" id="up-drop" tabindex="0" role="button">' +
+          '<div class="dz-icon">' + PM.icon('upload', 26) + '</div>' +
+          '<div class="dz-title">Kéo thả file PDF vào đây</div>' +
+          '<div class="dz-sub">hoặc bấm để chọn file từ máy tính · Tối đa ' + maxMb + 'MB mỗi file</div>' +
+          '<div class="dz-actions"><button type="button" class="btn btn-primary btn-sm" id="up-pick">' + PM.icon('folder', 15) + ' Chọn file PDF</button></div>' +
+          '<div class="dz-note">File PDF được lưu riêng tư, không ghi đè file cũ. Tự đọc XML gốc hoặc lớp văn bản PDF; chỉ PDF scan ảnh mới dùng OCR dự phòng.</div>' +
+        '</div>' +
+        '<input type="file" id="up-input" accept=".pdf,application/pdf" multiple class="hidden">' +
+        '<div id="up-error" class="mt-12"></div>',
+      footer: '<button type="button" class="btn btn-outline" data-close>Đóng</button>'
+    });
+    m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+    m.el.querySelectorAll('#up-type .seg-btn').forEach(function (b) {
+      b.addEventListener('click', function () {
+        S.uploadLoai = b.getAttribute('data-loai');
+        m.el.querySelectorAll('#up-type .seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
+      });
+    });
+    var dz = m.el.querySelector('#up-drop');
+    var input = m.el.querySelector('#up-input');
+    var errBox = m.el.querySelector('#up-error');
+    function pick() { input.value = ''; input.click(); }
+    m.el.querySelector('#up-pick').addEventListener('click', function (e) { e.stopPropagation(); pick(); });
+    dz.addEventListener('click', pick);
+    dz.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+    ['dragenter', 'dragover'].forEach(function (ev) {
+      dz.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); dz.classList.add('drag'); });
+    });
+    ['dragleave', 'drop'].forEach(function (ev) {
+      dz.addEventListener(ev, function (e) { e.preventDefault(); e.stopPropagation(); dz.classList.remove('drag'); });
+    });
+    dz.addEventListener('drop', function (e) {
+      var files = e.dataTransfer && e.dataTransfer.files ? Array.prototype.slice.call(e.dataTransfer.files) : [];
+      handlePickedFiles(files, errBox, m);
+    });
+    input.addEventListener('change', function () {
+      handlePickedFiles(Array.prototype.slice.call(input.files || []), errBox, m);
+    });
+  }
+
+  function handlePickedFiles(files, errBox, modal) {
+    errBox.innerHTML = '';
+    if (!files.length) return;
+    var maxMb = maxPdfMb();
+    var valid = [], errors = [];
+    files.forEach(function (f) {
+      var isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+      if (!isPdf) { errors.push('"' + f.name + '" không phải file PDF.'); return; }
+      if (f.size > maxMb * 1024 * 1024) { errors.push('"' + f.name + '" vượt quá ' + maxMb + 'MB (' + (f.size / 1024 / 1024).toFixed(1) + 'MB).'); return; }
+      if (f.size === 0) { errors.push('"' + f.name + '" là file rỗng.'); return; }
+      valid.push(f);
+    });
+    if (errors.length) {
+      errBox.innerHTML = '<div class="alert-box alert-warning">' + PM.icon('alert', 16) + '<div>' + errors.map(PM.h).join('<br>') + '</div></div>';
+    }
+    if (!valid.length) return;
+    S.queue = valid.map(function (f) { return { file: f, base64: null, loai: S.uploadLoai }; });
+    S.queueIndex = 0;
+    S.queueSaved = 0;
+    if (modal) modal.close();
+    processNextInQueue();
+  }
+
+  function processNextInQueue() {
+    if (S.queueIndex >= S.queue.length) {
+      if (S.queueSaved > 0) {
+        PM.toast('Đã lưu ' + S.queueSaved + ' hóa đơn PDF.', 'success');
+        loadList();
+        refreshBootCount();
+      }
+      S.queue = []; S.queueIndex = 0; S.queueSaved = 0;
+      return;
+    }
+    var item = S.queue[S.queueIndex];
+    item.loai = item.loai || S.uploadLoai;
+    var title = 'Đọc hóa đơn ' + (S.queueIndex + 1) + '/' + S.queue.length + ': ' + item.file.name;
+    var m = PM.openModal({
+      size: 'xl', title: title, icon: 'file', body: PM.loadingHtml('Đang đọc dữ liệu từ hóa đơn PDF...'),
+      footer: '<span class="foot-left small muted">' + (S.queue.length > 1 ? 'Còn ' + (S.queue.length - S.queueIndex - 1) + ' file sau khi duyệt xong' : 'Bạn có thể kiểm tra kỹ trước khi lưu') + '</span>' +
+        '<button type="button" class="btn btn-outline" id="rev-skip">Bỏ qua file này</button>' +
+        '<button type="button" class="btn btn-primary" id="rev-save" disabled>' + PM.icon('save', 16) + ' Lưu hóa đơn</button>',
+      onClose: function () {
+        if (skipped) return;
+        skipped = true;
+        S.queueIndex++;
+        setTimeout(processNextInQueue, 150);
+      }
+    });
+    var skipped = false;
+    function skip() { if (skipped) return; skipped = true; m.close(); S.queueIndex++; processNextInQueue(); }
+    function markHandled() { skipped = true; }
+    m.el.querySelector('#rev-skip').addEventListener('click', skip);
+    m.el.addEventListener('click', function (e) { if (e.target === m.el) { /* click nền không tự bỏ qua */ } });
+
+    PM.readFileBase64(item.file).then(function (b64) {
+      item.base64 = b64;
+      return PM.call('invoices.extract', { base64: b64, mimeType: 'application/pdf', fileName: item.file.name });
+    }).then(function (ext) {
+      if (skipped) return;
+      // Kiểm tra trùng sơ bộ nếu có số hóa đơn
+      if (ext && ext.fields && ext.fields.so_hoa_don) {
+        return PM.call('invoices.checkDuplicate', { loai: item.loai, so_hoa_don: ext.fields.so_hoa_don, ky_hieu: ext.fields.ky_hieu || '', mau_so: ext.fields.mau_so || '' })
+          .then(function (dup) { return { ext: ext, dup: dup }; }, function () { return { ext: ext, dup: { duplicate: false } }; });
+      }
+      return { ext: ext, dup: { duplicate: false } };
+    }).then(function (res) {
+      if (skipped) return;
+      var ext = res.ext || { fields: {}, missing: [], warnings: [], confidence: 0, source: 'NHAP_TAY' };
+      openReview(m, item, ext, res.dup, skip, markHandled);
+    }).catch(function (e) {
+      if (skipped) return;
+      // Lỗi đọc tự động không chặn việc tải lên: chuyển sang nhập tay
+      openReview(m, item, {
+        fields: {}, missing: ['so_hoa_don', 'ngay_lap', 'ten_nha_cung_cap', 'ma_so_thue_nban', 'tong_tien_truoc_thue', 'tien_thue', 'tong_tien_thanh_toan'],
+        warnings: ['Không đọc được dữ liệu tự động: ' + PM.errorMessage(e) + ' Bạn có thể nhập tay hoặc dán XML gốc.'],
+        confidence: 0, source: 'NHAP_TAY'
+      }, { duplicate: false }, skip, markHandled);
+    });
+  }
+
+  function confidenceLevel(n) {
+    if (n >= 85) return { cls: 'badge-green', text: 'Cao' };
+    if (n >= 55) return { cls: 'badge-amber', text: 'Trung bình' };
+    return { cls: 'badge-red', text: 'Thấp' };
+  }
+
+  function openReview(m, item, ext, dup, skip, markHandled) {
+    var f = ext.fields || {};
+    var today = PM.todayIso();
+    var isAdmin = !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin);
+    var objUrl = null;
+    try { objUrl = URL.createObjectURL(new Blob([Uint8Array.from(atob(item.base64), function (c) { return c.charCodeAt(0); })], { type: 'application/pdf' })); } catch (e) { objUrl = null; }
+    var conf = Number(ext.confidence) || 0;
+    var confLv = confidenceLevel(conf);
+    var missing = ext.missing || [];
+    var state = {
+      source: ext.source || 'NHAP_TAY', confidence: conf, allowDuplicate: false,
+      existingId: dup && dup.duplicate ? dup.invoice.ma_hoa_don_noi_bo : '',
+      purchaseTouched: false, autoNcc: '', manualNcc: false
+    };
+
+    function fieldId(k) { return 'rv-' + k; }
+    function val(k) { return f[k] === undefined || f[k] === null ? '' : f[k]; }
+    function missingTag(k) { return missing.indexOf(k) >= 0 ? ' <span class="badge badge-amber" style="font-weight:600">chưa đọc được</span>' : ''; }
+
+    m.body.innerHTML = '<div class="review-grid">' +
+      '<div><div class="review-preview">' +
+        (objUrl ? '<iframe src="' + objUrl + '" title="Xem trước ' + PM.h(item.file.name) + '"></iframe>' : '<div class="rp-empty">Không hiển thị được xem trước.<br>File vẫn sẽ được tải lên bình thường.</div>') +
+        '</div>' +
+        '<div class="small muted mt-8 flex gap-8 wrap">' + PM.icon('file', 14) + '<span>' + PM.h(item.file.name) + '</span><span>·</span><span>' + (item.file.size / 1024).toFixed(0) + ' KB</span>' +
+        '<span class="badge ' + (item.loai === 'DAU_VAO' ? 'badge-blue' : 'badge-pink') + '">' + (item.loai === 'DAU_VAO' ? 'Đầu vào' : 'Đầu ra') + '</span></div>' +
+      '</div>' +
+      '<div>' +
+        '<div class="alert-box ' + (conf >= 85 ? 'alert-success' : conf >= 55 ? 'alert-warning' : 'alert-danger') + ' mb-12">' +
+          PM.icon(conf >= 85 ? 'check' : 'alert', 16) +
+          '<div style="flex:1"><div class="flex between gap-8"><b>Đã đọc tự động · ' + PM.h(SOURCE_LABEL[state.source] || state.source) + '</b><span class="badge ' + confLv.cls + '">Tin cậy ' + conf + '%</span></div>' +
+          '<div class="confidence-bar"><i style="width:' + Math.max(4, Math.min(100, conf)) + '%"></i></div>' +
+          (missing.length ? '<div class="mt-4">Còn thiếu <b>' + missing.length + '</b> trường: ' + missing.map(function (k) { return PM.h(FIELD_LABELS[k] || k); }).join(', ') + '. Vui lòng kiểm tra và nhập bổ sung.</div>'
+            : '<div class="mt-4">Đã đọc đủ các trường quan trọng. Hãy đối chiếu lại với file PDF bên trái trước khi lưu.</div>') +
+          '</div>' +
+        '</div>' +
+        ((ext.warnings || []).length ? '<div class="alert-box alert-warning mb-12">' + PM.icon('alert', 16) + '<div>' + ext.warnings.map(PM.h).join('<br>') + '</div></div>' : '') +
+        '<div id="rv-dup"></div>' +
+        '<div class="form-grid cols-3">' +
+          '<div class="field"><label>Mẫu số</label><input class="input" id="' + fieldId('mau_so') + '" value="' + PM.escAttr(val('mau_so')) + '" placeholder="1/2025"></div>' +
+          '<div class="field"><label>Ký hiệu</label><input class="input" id="' + fieldId('ky_hieu') + '" value="' + PM.escAttr(val('ky_hieu')) + '" placeholder="C26TAA"></div>' +
+          '<div class="field"><label>Số hóa đơn <span class="req">*</span>' + missingTag('so_hoa_don') + '</label><input class="input" id="' + fieldId('so_hoa_don') + '" value="' + PM.escAttr(val('so_hoa_don')) + '"></div>' +
+          '<div class="field"><label>Ngày lập <span class="req">*</span>' + missingTag('ngay_lap') + '</label><input type="date" class="input" id="' + fieldId('ngay_lap') + '" value="' + PM.escAttr(val('ngay_lap') || today) + '"></div>' +
+          '<div class="field span-2"><label>Tên người bán / Nhà cung cấp' + missingTag('ten_nha_cung_cap') + '</label><input class="input" id="' + fieldId('ten_nha_cung_cap') + '" value="' + PM.escAttr(val('ten_nha_cung_cap')) + '"></div>' +
+          '<div class="field"><label>Mã số thuế người bán' + missingTag('ma_so_thue_nban') + '</label><input class="input" id="' + fieldId('ma_so_thue_nban') + '" value="' + PM.escAttr(val('ma_so_thue_nban')) + '" inputmode="numeric"></div>' +
+          '<div class="field span-2"><label>Liên kết nhà cung cấp (không bắt buộc)</label><select class="input" id="' + fieldId('ma_ncc') + '">' + supplierOptions('') + '</select></div>' +
+          '<div class="field"><label>Tiền trước thuế (đ)' + missingTag('tong_tien_truoc_thue') + '</label><input type="number" min="0" step="1000" class="input" id="' + fieldId('tong_tien_truoc_thue') + '" value="' + (val('tong_tien_truoc_thue') || '') + '" placeholder="0"></div>' +
+          '<div class="field"><label>Thuế GTGT (đ)' + missingTag('tien_thue') + '</label><input type="number" min="0" step="1000" class="input" id="' + fieldId('tien_thue') + '" value="' + (val('tien_thue') || '') + '" placeholder="0"></div>' +
+          '<div class="field"><label>Tổng thanh toán (đ)' + missingTag('tong_tien_thanh_toan') + '</label><input type="number" min="0" step="1000" class="input" id="' + fieldId('tong_tien_thanh_toan') + '" value="' + (val('tong_tien_thanh_toan') || '') + '" placeholder="0"></div>' +
+        '</div>' +
+        '<div class="mt-16"><div id="rv-items"></div><div id="rv-items-hint" class="mt-8"></div></div>' +
+        (item.loai === 'DAU_VAO'
+          ? '<div class="inv-purchase-box mt-12" id="rv-purchase-box">' +
+              '<label class="checkbox-row"><input type="checkbox" id="rv-create-purchase" checked> <span><b>Tạo phiếu nhập hàng &amp; cộng tồn kho</b> từ hóa đơn này</span></label>' +
+              '<div class="small muted mt-4" id="rv-skip-all-note"></div>' +
+              '<div class="small muted mt-4">Hệ thống khớp sản phẩm theo mã/tên (kể cả hơi khác dấu, hoa thường, cách ghi) để <b>cộng dồn vào tồn kho hiện có</b>; các dòng trùng nhau tự gộp số lượng. Sản phẩm chưa có sẽ được tạo mới (giá bán tạm bằng giá nhập, bạn cập nhật lại sau). Tồn kho, giá nhập gần nhất và công nợ nhà cung cấp (chọn ở ô "Liên kết nhà cung cấp" phía trên) sẽ được cập nhật. Dòng <b>phí giao hàng, hàng tặng, chiết khấu / giảm giá hoặc đơn giá 0đ</b> sẽ tự động không nhập kho (vẫn giữ trên hóa đơn; bạn có thể bấm <b>Xóa</b> nếu không muốn lưu). Bỏ tích nếu bạn chỉ muốn lưu trữ hóa đơn.</div>' +
+              '<div class="form-grid mt-8" id="rv-purchase-fields">' +
+                '<div class="field"><label>Đã thanh toán nhà cung cấp (đ) — bỏ trống = trả đủ</label><input type="number" min="0" step="1000" class="input" id="rv-paid" placeholder="Mặc định trả đủ theo tổng hàng hóa"></div>' +
+              '</div>' +
+            '</div>'
+          : '') +
+        '<div class="field mt-12"><label>Ghi chú</label><textarea class="input" id="' + fieldId('ghi_chu') + '" rows="2" placeholder="Không bắt buộc"></textarea></div>' +
+        '<details class="mt-12" style="background:#FFF8FB;border:1px solid var(--border-soft);border-radius:12px;padding:10px 12px">' +
+          '<summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--pink-deep)">' + PM.icon('sparkle', 15) + ' Ưu tiên XML gốc: dán XML hoặc chọn file XML của hóa đơn</summary>' +
+          '<div class="small muted mt-8">Nếu có file XML gốc của hóa đơn điện tử, dữ liệu đọc từ XML sẽ được ưu tiên hơn kết quả đọc từ PDF. Hệ thống chỉ điền các trường đọc được, không tự suy đoán.</div>' +
+          '<textarea class="input mt-8" id="rv-xml" rows="3" placeholder="Dán nội dung XML hóa đơn vào đây..."></textarea>' +
+          '<div class="flex gap-8 mt-8 wrap"><button type="button" class="btn btn-soft btn-sm" id="rv-xml-apply">' + PM.icon('refresh', 14) + ' Đọc từ XML đã dán</button>' +
+          '<label class="btn btn-outline btn-sm" style="margin:0">' + PM.icon('folder', 14) + ' Chọn file XML<input type="file" id="rv-xml-file" accept=".xml,text/xml,application/xml" class="hidden"></label></div>' +
+        '</details>' +
+      '</div>' +
+      '</div>';
+
+    m.el.querySelector('.modal').style.maxWidth = '1120px';
+    var saveBtn = m.el.querySelector('#rev-save');
+    saveBtn.disabled = false;
+
+    function readField(k) {
+      var el = m.el.querySelector('#' + fieldId(k));
+      if (!el) return '';
+      return String(el.value || '').trim();
+    }
+    function setField(k, v) {
+      var el = m.el.querySelector('#' + fieldId(k));
+      if (el && v !== undefined && v !== null) el.value = v;
+    }
+    function updateSaveBtnState() {
+      saveBtn.disabled = !!(state.existingId && !state.allowDuplicate);
+    }
+    function renderDup(dupRes) {
+      var box = m.el.querySelector('#rv-dup');
+      if (dupRes && dupRes.duplicate) {
+        state.existingId = dupRes.invoice.ma_hoa_don_noi_bo;
+        state.allowDuplicate = false;
+        box.innerHTML = '<div class="alert-box alert-danger mb-12">' + PM.icon('alert', 16) +
+          '<div><b>Trùng hóa đơn!</b> Số <b>' + PM.h(dupRes.invoice.so_hoa_don) + '</b> (ký hiệu ' + PM.h(dupRes.invoice.ky_hieu || '—') + ') đã tồn tại với mã <b>' + PM.h(dupRes.invoice.ma_hoa_don_noi_bo) + '</b> — ' + PM.h(dupRes.invoice.ten_nha_cung_cap || 'không rõ người bán') + ', ' + PM.money(dupRes.invoice.tong_tien_thanh_toan) + '. ' +
+          '<div class="small mt-4">Nút <b>Lưu hóa đơn</b> đang tạm khóa để tránh nhập trùng. Hãy sửa số hóa đơn / ký hiệu nếu đây là hóa đơn khác.</div>' +
+          (isAdmin
+            ? '<label class="checkbox-row mt-4"><input type="checkbox" id="rv-allow-dup"> Tôi đã kiểm tra kỹ và muốn lưu như một hóa đơn riêng (ví dụ bản điều chỉnh/thay thế)</label>'
+            : '<div class="small muted mt-4">Chỉ quản trị viên mới có thể lưu thêm hóa đơn trùng. Vui lòng kiểm tra lại số / ký hiệu hóa đơn.</div>') +
+          '</div></div>';
+        var cb = box.querySelector('#rv-allow-dup');
+        if (cb) cb.addEventListener('change', function () { state.allowDuplicate = cb.checked; updateSaveBtnState(); });
+      } else {
+        state.existingId = '';
+        state.allowDuplicate = false;
+        if (readField('so_hoa_don')) {
+          box.innerHTML = '<div class="alert-box alert-success mb-12">' + PM.icon('check', 16) + '<div>Không phát hiện trùng số hóa đơn / ký hiệu trong hệ thống.</div></div>';
+        } else {
+          box.innerHTML = '<div class="alert-box alert-info mb-12">' + PM.icon('info', 16) + '<div>Chưa có số hóa đơn để kiểm tra trùng. Hãy nhập số hóa đơn.</div></div>';
+        }
+      }
+      updateSaveBtnState();
+    }
+    renderDup(dup);
+
+    var dupTimer;
+    function checkDup() {
+      var so = readField('so_hoa_don');
+      var ky = readField('ky_hieu');
+      var mau = readField('mau_so');
+      if (!so) { renderDup({ duplicate: false }); return; }
+      PM.call('invoices.checkDuplicate', { loai: item.loai, so_hoa_don: so, ky_hieu: ky, mau_so: mau }).then(function (r) {
+        // Bỏ qua phản hồi cũ nếu người dùng đã sửa tiếp số / ký hiệu / mẫu số.
+        if (readField('so_hoa_don') === so && readField('ky_hieu') === ky && readField('mau_so') === mau) renderDup(r);
+      }).catch(function () {});
+    }
+    ['so_hoa_don', 'ky_hieu', 'mau_so'].forEach(function (k) {
+      var el = m.el.querySelector('#' + fieldId(k));
+      el.addEventListener('input', function () { clearTimeout(dupTimer); dupTimer = setTimeout(checkDup, 500); });
+    });
+    // Kiểm tra ngay khi mất focus để cảnh báo kịp thời
+    m.el.querySelector('#' + fieldId('so_hoa_don')).addEventListener('blur', checkDup);
+
+    // Tự tính tổng khi trước thuế/thuế thay đổi (chỉ khi người dùng sửa tay)
+    function recalcTotal() {
+      var truoc = Number(readField('tong_tien_truoc_thue')) || 0;
+      var thue = Number(readField('tien_thue')) || 0;
+      setField('tong_tien_thanh_toan', truoc + thue);
+    }
+    ['tong_tien_truoc_thue', 'tien_thue'].forEach(function (k) {
+      m.el.querySelector('#' + fieldId(k)).addEventListener('input', recalcTotal);
+    });
+
+    // Bảng hàng hóa đọc từ hóa đơn + tùy chọn tạo phiếu nhập
+    var itemsHint = m.el.querySelector('#rv-items-hint');
+    var purchaseCb = m.el.querySelector('#rv-create-purchase');
+    var purchaseFields = m.el.querySelector('#rv-purchase-fields');
+    function updatePurchaseUi(list) {
+      if (!purchaseCb) return;
+      var stockCount = (list || []).filter(function (it) { return !itemSkipReason(it); }).length;
+      var skipAllNote = m.el.querySelector('#rv-skip-all-note');
+      if (!stockCount) {
+        purchaseCb.checked = false;
+        purchaseCb.disabled = true;
+        if (skipAllNote) skipAllNote.innerHTML = list.length
+          ? 'Hiện chỉ có dòng phí / hàng tặng / chiết khấu / đơn giá 0đ nên chưa có hàng hóa để nhập kho. Thêm dòng hàng hóa bình thường nếu muốn tạo phiếu nhập.'
+          : '';
+      } else {
+        purchaseCb.disabled = false;
+        if (!state.purchaseTouched) purchaseCb.checked = true;
+        if (skipAllNote) skipAllNote.innerHTML = '';
+      }
+      if (purchaseFields) purchaseFields.classList.toggle('is-off', !purchaseCb.checked);
+    }
+    if (purchaseCb) {
+      purchaseCb.addEventListener('change', function () {
+        state.purchaseTouched = true;
+        if (purchaseFields) purchaseFields.classList.toggle('is-off', !purchaseCb.checked);
+      });
+    }
+    var itemsEditor = createItemsEditor(m.el.querySelector('#rv-items'), ext.items || [], function (list, total, info) {
+      var preEl = m.el.querySelector('#' + fieldId('tong_tien_truoc_thue'));
+      if (list.length && info.changed && info.delta !== 0 && Math.abs((Number(preEl.value) || 0) - info.prevTotal) <= 1) {
+        preEl.value = total;
+        recalcTotal();
+      } else if (list.length && !String(preEl.value || '').trim()) {
+        preEl.value = total;
+        recalcTotal();
+      }
+      bindPreTaxSync(itemsHint, function () { return total; }, function () { return preEl.value; }, function (v) { preEl.value = v; recalcTotal(); });
+      if (!list.length) {
+        itemsHint.innerHTML = purchaseCb
+          ? '<div class="small muted">Chưa có dòng hàng hóa nào — chưa thể tạo phiếu nhập. Bấm "Thêm dòng" hoặc dán XML gốc nếu có.</div>'
+          : '';
+      }
+      updatePurchaseUi(list);
+    });
+
+    // Gợi ý liên kết nhà cung cấp theo MST hoặc tên trùng khớp
+    var nccSel = m.el.querySelector('#' + fieldId('ma_ncc'));
+    function syncSupplier(force) {
+      if (!nccSel) return;
+      var guess = guessSupplierId(readField('ma_so_thue_nban'), readField('ten_nha_cung_cap'));
+      if (!guess) return;
+      if (force || (!state.manualNcc && (!nccSel.value || nccSel.value === state.autoNcc))) {
+        if (nccSel.value !== guess) { nccSel.value = guess; state.autoNcc = guess; }
+      }
+    }
+    if (nccSel) {
+      nccSel.addEventListener('change', function () { state.manualNcc = true; });
+      if (!S.suppliers.length) loadSuppliers().then(function () { syncSupplier(false); });
+      else syncSupplier(true);
+    }
+    var supTimer;
+    ['ten_nha_cung_cap', 'ma_so_thue_nban'].forEach(function (k) {
+      var el = m.el.querySelector('#' + fieldId(k));
+      if (el) el.addEventListener('input', function () { clearTimeout(supTimer); supTimer = setTimeout(function () { syncSupplier(false); }, 400); });
+    });
+
+    // Đọc từ XML gốc
+    function applyXml(xmlText) {
+      if (!xmlText || !xmlText.trim()) { PM.toast('Chưa có nội dung XML.', 'warning'); return; }
+      PM.call('invoices.extract', { xml: xmlText }).then(function (xr) {
+        var xf = xr.fields || {};
+        var filled = [];
+        Object.keys(xf).forEach(function (k) {
+          if (xf[k] !== undefined && xf[k] !== null && xf[k] !== '') {
+            setField(k, xf[k]);
+            filled.push(FIELD_LABELS[k] || k);
+          }
+        });
+        var xmlItems = xr.items || [];
+        if (xmlItems.length) itemsEditor.setItems(xmlItems);
+        state.source = 'XML';
+        state.confidence = Number(xr.confidence) || 100;
+        if (item.base64) state.sourceNote = 'mixed';
+        PM.toast('Đã điền ' + filled.length + ' trường' + (xmlItems.length ? ' và ' + xmlItems.length + ' dòng hàng hóa' : '') + ' từ XML gốc: ' + filled.join(', ') + '.', 'success', 4500);
+        if ((xr.warnings || []).length) PM.toast(xr.warnings.join(' '), 'warning', 5000);
+        syncSupplier(false);
+        checkDup();
+      }).catch(function (e) { PM.toast('Không đọc được XML: ' + PM.errorMessage(e), 'error'); });
+    }
+    m.el.querySelector('#rv-xml-apply').addEventListener('click', function () {
+      applyXml(m.el.querySelector('#rv-xml').value);
+    });
+    m.el.querySelector('#rv-xml-file').addEventListener('change', function () {
+      var file = this.files && this.files[0];
+      if (!file) return;
+      PM.readFileText(file).then(applyXml).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+    });
+
+    // Lưu
+    saveBtn.addEventListener('click', function () {
+      var so = readField('so_hoa_don');
+      var ngay = readField('ngay_lap');
+      if (!so) { PM.toast('Vui lòng nhập số hóa đơn trước khi lưu.', 'warning'); m.el.querySelector('#' + fieldId('so_hoa_don')).focus(); return; }
+      if (!ngay) { PM.toast('Vui lòng chọn ngày lập hóa đơn.', 'warning'); m.el.querySelector('#' + fieldId('ngay_lap')).focus(); return; }
+      if (state.existingId && !state.allowDuplicate) {
+        PM.toast('Hóa đơn bị trùng với ' + state.existingId + '. Tích xác nhận nếu bạn thực sự muốn lưu.', 'warning', 4500);
+        var box = m.el.querySelector('#rv-dup'); if (box) box.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      var createPurchase = !!(purchaseCb && purchaseCb.checked && item.loai === 'DAU_VAO');
+      var vItems = itemsEditor.validate(createPurchase);
+      if (vItems.error) { PM.toast(vItems.error, 'warning', 5500); return; }
+      var stockCount = vItems.items.filter(function (it) { return !itemSkipReason(it); }).length;
+      if (createPurchase && !stockCount) {
+        PM.toast('Chưa có dòng hàng hóa nào phù hợp để tạo phiếu nhập (chỉ có phí / hàng tặng / chiết khấu / đơn giá 0đ). Hãy thêm dòng hàng hóa hoặc bỏ tích "Tạo phiếu nhập hàng".', 'warning', 5500);
+        return;
+      }
+      var truoc = Math.round(Number(readField('tong_tien_truoc_thue')) || 0);
+      var thue = Math.round(Number(readField('tien_thue')) || 0);
+      var tong = Math.round(Number(readField('tong_tien_thanh_toan')) || 0);
+      if (tong === 0) tong = truoc + thue;
+      var nguon = state.source;
+      if (state.source === 'XML' && item.base64) nguon = 'MIXED';
+      var meta = {
+        loai: item.loai,
+        mau_so: readField('mau_so'),
+        ky_hieu: readField('ky_hieu'),
+        so_hoa_don: so,
+        ngay_lap: ngay,
+        ten_nha_cung_cap: readField('ten_nha_cung_cap'),
+        ma_so_thue_nban: readField('ma_so_thue_nban'),
+        ma_ncc: readField('ma_ncc'),
+        tong_tien_truoc_thue: truoc,
+        tien_thue: thue,
+        tong_tien_thanh_toan: tong,
+        ghi_chu: readField('ghi_chu'),
+        nguon_trich_xuat: nguon,
+        do_tin_cay: state.confidence
+      };
+      var uploadPayload = {
+        loai: item.loai, base64: item.base64, fileName: item.file.name, mimeType: 'application/pdf',
+        meta: meta, items: vItems.items, nguonTrichXuat: nguon, allowDuplicate: state.allowDuplicate
+      };
+      if (createPurchase) {
+        uploadPayload.createPurchase = true;
+        var paidEl = m.el.querySelector('#rv-paid');
+        if (paidEl && String(paidEl.value).trim() !== '') uploadPayload.da_thanh_toan = Number(paidEl.value) || 0;
+      }
+      PM.setBtnLoading(saveBtn, true);
+      var skipBtn = m.el.querySelector('#rev-skip'); PM.setBtnLoading(skipBtn, true);
+      PM.call('invoices.upload', uploadPayload).then(function (saved) {
+        if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} }
+        S.queueSaved++;
+        PM.toast('Đã lưu hóa đơn ' + saved.so_hoa_don + ' · ' + saved.ma_hoa_don_noi_bo + ' · File: ' + saved.ten_file, 'success', 4200);
+        if (saved.stock_summary) {
+          PM.toast(stockSummaryText(saved.stock_summary), 'success', 6500);
+        } else if (createPurchase && saved.ma_phieu_nhap) {
+          PM.toast('Đã tạo phiếu nhập ' + saved.ma_phieu_nhap + ' từ hóa đơn: cộng tồn kho, cập nhật giá nhập' + (saved.ma_ncc ? ' và công nợ nhà cung cấp.' : '.'), 'success', 6000);
+        }
+        if (markHandled) markHandled(); // tránh xử lý như bỏ qua
+        m.close();
+        S.queueIndex++;
+        loadList();
+        refreshBootCount();
+        if (S.queueIndex < S.queue.length) {
+          setTimeout(processNextInQueue, 350);
+        } else {
+          if (S.queueSaved > 0) PM.toast('Hoàn tất! Đã lưu ' + S.queueSaved + ' hóa đơn.', 'success');
+          S.queue = []; S.queueIndex = 0; S.queueSaved = 0;
+        }
+      }).catch(function (e) {
+        PM.setBtnLoading(saveBtn, false);
+        if (skipBtn) PM.setBtnLoading(skipBtn, false);
+        var msg = PM.errorMessage(e);
+        if (e.code === 'DUPLICATE_INVOICE') {
+          checkDup();
+          if (isAdmin) msg += ' Nếu chắc chắn, tích vào ô xác nhận trong khung cảnh báo màu đỏ rồi bấm Lưu lại.';
+        }
+        PM.toast(msg, 'error', 7000);
+      });
+    });
+
+    // Dọn object URL khi đóng modal
+    m.el.querySelector('.modal-close').addEventListener('click', function () { if (objUrl) { try { URL.revokeObjectURL(objUrl); } catch (e) {} } });
+  }
+
+  var FIELD_LABELS = {
+    so_hoa_don: 'Số hóa đơn', ngay_lap: 'Ngày lập', ten_nha_cung_cap: 'Tên nhà cung cấp', ma_so_thue_nban: 'Mã số thuế',
+    tong_tien_truoc_thue: 'Tiền trước thuế', tien_thue: 'Thuế GTGT', tong_tien_thanh_toan: 'Tổng thanh toán', mau_so: 'Mẫu số', ky_hieu: 'Ký hiệu'
+  };
+
+  Pages.invoices = {
+    render: render,
+    destroy: function () { S.queue = []; S.queueIndex = 0; }
+  };
+})();
+</script>

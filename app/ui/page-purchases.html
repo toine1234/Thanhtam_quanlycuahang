@@ -1,0 +1,349 @@
+<script>
+/* ==================================================================
+   Trang Nhập hàng
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var S = {
+    view: null, page: 1, pageSize: 15, q: '', status: '', supplier: '',
+    suppliers: [], products: [], items: []
+  };
+
+  function isAdmin() { return !!(PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin); }
+
+  function render(view, params) {
+    S.view = view;
+    S.status = '';
+    S.page = 1;
+    S.q = '';
+    view.innerHTML =
+      '<div class="stat-grid mb-16" id="pn-summary"><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div></div>' +
+      '<div class="card card-pad">' +
+        '<div class="toolbar">' +
+          '<div class="search-box"><span>' + PM.icon('search', 17) + '</span><input class="input" id="pn-q" placeholder="Tìm mã phiếu, nhà cung cấp, ghi chú..." value=""></div>' +
+          '<select class="input input-sm" id="pn-supplier" style="width:auto"><option value="">Tất cả nhà cung cấp</option></select>' +
+          '<select class="input input-sm" id="pn-status" style="width:auto"><option value="">Tất cả trạng thái</option><option value="HOAN_TAT">Hoàn tất</option><option value="HUY">Đã hủy</option></select>' +
+          '<button class="btn btn-ghost btn-sm" id="pn-clear">' + PM.icon('x', 14) + ' Xóa lọc</button>' +
+          '<div class="toolbar-spacer"></div>' +
+          '<button class="btn btn-outline btn-sm" id="pn-refresh">' + PM.icon('refresh', 15) + ' Làm mới</button>' +
+          '<button class="btn btn-primary" id="pn-add">' + PM.icon('plus', 17) + ' Tạo phiếu nhập</button>' +
+        '</div>' +
+        '<div id="pn-list">' + PM.loadingHtml('Đang tải phiếu nhập...') + '</div>' +
+      '</div>';
+    view.querySelector('#pn-add').addEventListener('click', function () { openPurchaseForm(null); });
+    view.querySelector('#pn-refresh').addEventListener('click', function () { loadList(); });
+    view.querySelector('#pn-clear').addEventListener('click', function () {
+      S.q = ''; S.status = ''; S.supplier = ''; S.page = 1;
+      view.querySelector('#pn-q').value = ''; view.querySelector('#pn-status').value = ''; view.querySelector('#pn-supplier').value = '';
+      loadList();
+    });
+    var qInp = view.querySelector('#pn-q');
+    qInp.addEventListener('input', PM.debounce(function () { S.q = qInp.value.trim(); S.page = 1; loadList(); }, 300));
+    var stSel = view.querySelector('#pn-status');
+    stSel.addEventListener('change', function () { S.status = stSel.value; S.page = 1; loadList(); });
+    var supSel = view.querySelector('#pn-supplier');
+    supSel.addEventListener('change', function () { S.supplier = supSel.value; S.page = 1; loadList(); });
+
+    loadMeta().then(function () { loadList(); });
+  }
+
+  function loadMeta() {
+    return Promise.all([
+      PM.fetchAll('suppliers.list', { includeHidden: 1 }),
+      PM.call('products.list', { pageSize: 200, sort: 'ten_sp', dir: 'asc', includeHidden: 1 }).then(function (r) {
+        if (r.totalPages > 1) {
+          var rest = [];
+          for (var p = 2; p <= r.totalPages; p++) rest.push(PM.call('products.list', { pageSize: 200, page: p, sort: 'ten_sp', dir: 'asc', includeHidden: 1 }));
+          return Promise.all(rest).then(function (pages) { var all = r.items.slice(); pages.forEach(function (pg) { all = all.concat(pg.items); }); return all; });
+        }
+        return r.items;
+      })
+    ]).then(function (res) {
+      S.suppliers = res[0] || [];
+      S.products = res[1] || [];
+      var sel = document.getElementById('pn-supplier');
+      if (sel) {
+        sel.innerHTML = '<option value="">Tất cả nhà cung cấp</option>' + S.suppliers.map(function (s) {
+          return '<option value="' + PM.h(s.ma_ncc) + '" ' + (S.supplier === s.ma_ncc ? 'selected' : '') + '>' + PM.h(s.ten_ncc) + '</option>';
+        }).join('');
+      }
+    }).catch(function () {});
+  }
+
+  function loadList() {
+    var listEl = document.getElementById('pn-list');
+    if (!listEl) return;
+    PM.call('purchases.list', { q: S.q, trang_thai: S.status, ma_ncc: S.supplier, page: S.page, pageSize: S.pageSize }).then(function (data) {
+      renderSummary(data.summary);
+      renderList(listEl, data);
+    }).catch(function (e) {
+      listEl.innerHTML = PM.emptyHtml('alert', 'Không tải được phiếu nhập', PM.errorMessage(e));
+    });
+  }
+
+  function renderSummary(s) {
+    var el = document.getElementById('pn-summary');
+    if (!el || !s) return;
+    el.innerHTML =
+      '<div class="kpi pink"><div class="kpi-icon">' + PM.icon('truck', 20) + '</div><div class="kpi-body"><div class="kpi-label">Số phiếu nhập</div><div class="kpi-value">' + PM.num(s.total) + '</div><div class="kpi-sub">Theo bộ lọc hiện tại</div></div></div>' +
+      '<div class="kpi blue"><div class="kpi-icon">' + PM.icon('coins', 20) + '</div><div class="kpi-body"><div class="kpi-label">Tổng tiền nhập</div><div class="kpi-value">' + PM.money(s.totalValue) + '</div><div class="kpi-sub">Không gồm phiếu đã hủy</div></div></div>' +
+      '<div class="kpi green"><div class="kpi-icon">' + PM.icon('wallet', 20) + '</div><div class="kpi-body"><div class="kpi-label">Đã thanh toán</div><div class="kpi-value">' + PM.money(s.paid) + '</div><div class="kpi-sub">Tiền đã trả nhà cung cấp</div></div></div>' +
+      '<div class="kpi amber"><div class="kpi-icon">' + PM.icon('bank', 20) + '</div><div class="kpi-body"><div class="kpi-label">Còn nợ nhà cung cấp</div><div class="kpi-value">' + PM.money(s.debt) + '</div><div class="kpi-sub">Cần thanh toán</div></div></div>';
+  }
+
+  function renderList(listEl, data) {
+    if (!data.items.length) {
+      listEl.innerHTML = '<div class="empty"><div class="empty-icon">' + PM.icon('truck', 28) + '</div><h4>Chưa có phiếu nhập nào</h4><p>Tạo phiếu nhập hàng để cộng tồn kho và cập nhật giá nhập gần nhất.</p>' +
+        '<button class="btn btn-primary mt-12" onclick="document.getElementById(\'pn-add\').click()">' + PM.icon('plus', 16) + ' Tạo phiếu nhập</button></div>';
+      return;
+    }
+    var admin = isAdmin();
+    var html = '<div class="table-wrap"><table class="table"><thead><tr>' +
+      '<th>Mã phiếu</th><th>Ngày nhập</th><th>Nhà cung cấp</th><th class="num">Mặt hàng</th><th class="num">Tổng tiền</th><th class="num">Đã trả</th><th class="num">Còn nợ</th><th>Trạng thái</th><th></th>' +
+      '</tr></thead><tbody>' +
+      data.items.map(function (p) {
+        return '<tr class="' + (p.trang_thai === 'HUY' ? 'row-out' : '') + '">' +
+          '<td><span class="cell-main">' + PM.h(p.ma_phieu) + '</span>' + (p.ghi_chu ? '<div class="cell-sub">' + PM.h(p.ghi_chu) + '</div>' : '') + '</td>' +
+          '<td class="nowrap">' + PM.dateVn(p.ngay_nhap) + '</td>' +
+          '<td>' + PM.h(p.ten_ncc || '—') + '</td>' +
+          '<td class="num">' + PM.num(p.so_mat_hang) + '</td>' +
+          '<td class="num"><b>' + PM.money(p.tong_tien) + '</b></td>' +
+          '<td class="num">' + PM.money(p.da_thanh_toan) + '</td>' +
+          '<td class="num ' + (p.cong_no > 0 ? 'text-red' : '') + '">' + PM.money(p.cong_no) + '</td>' +
+          '<td>' + (p.trang_thai === 'HUY' ? '<span class="badge badge-red">Đã hủy</span>' : '<span class="badge badge-green">Hoàn tất</span>') + '</td>' +
+          '<td class="actions"><button class="btn btn-soft btn-sm" data-view="' + PM.h(p.ma_phieu) + '">' + PM.icon('eye', 14) + ' Xem</button>' +
+          (admin && p.trang_thai !== 'HUY' ? '<button class="btn btn-outline btn-sm btn-icon" data-edit="' + PM.h(p.ma_phieu) + '" title="Sửa phiếu nhập" aria-label="Sửa phiếu nhập">' + PM.icon('edit', 14) + '</button>' +
+            '<button class="btn btn-danger-soft btn-sm" data-cancel="' + PM.h(p.ma_phieu) + '">Hủy</button>' : '') +
+          '</td></tr>';
+      }).join('') + '</tbody></table></div>' + PM.paginationHtml(data, 'phiếu nhập');
+    listEl.innerHTML = html;
+    PM.bindPagination(listEl, data, function (p) { S.page = p; loadList(); });
+    listEl.querySelectorAll('[data-view]').forEach(function (b) { b.addEventListener('click', function () { openDetail(b.getAttribute('data-view')); }); });
+    listEl.querySelectorAll('[data-edit]').forEach(function (b) {
+      b.addEventListener('click', function () { openPurchaseForm(b.getAttribute('data-edit')); });
+    });
+    listEl.querySelectorAll('[data-cancel]').forEach(function (b) {
+      b.addEventListener('click', function () { cancelFlow(b.getAttribute('data-cancel'), b.getAttribute('data-cancel')); });
+    });
+  }
+
+  /* ---------------- Xem chi tiết ---------------- */
+
+  function openDetail(ma) {
+    var m = PM.openModal({ size: 'md', title: 'Phiếu nhập ' + ma, icon: 'truck', body: PM.loadingHtml(), footer: false });
+    PM.call('purchases.get', { ma_phieu: ma }).then(function (d) {
+      var p = d.purchase;
+      var admin = isAdmin();
+      m.body.innerHTML =
+        '<div class="meta-row"><span class="mr-label">Mã phiếu</span><span class="mr-value">' + PM.h(p.ma_phieu) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Ngày nhập</span><span class="mr-value">' + PM.dateVn(p.ngay_nhap) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Nhà cung cấp</span><span class="mr-value">' + PM.h(p.ten_ncc || '—') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Trạng thái</span><span class="mr-value">' + (p.trang_thai === 'HUY' ? '<span class="badge badge-red">Đã hủy</span>' : '<span class="badge badge-green">Hoàn tất</span>') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Người tạo</span><span class="mr-value">' + PM.h(p.nguoi_tao || '—') + '</span></div>' +
+        '<div class="mt-12 table-wrap"><table class="table table-compact"><thead><tr><th>Sản phẩm</th><th class="num">SL</th><th class="num">Đơn giá nhập</th><th class="num">Thành tiền</th></tr></thead><tbody>' +
+        d.items.map(function (it) {
+          return '<tr><td>' + PM.h(it.ten_sp) + '<div class="cell-sub">' + PM.h(it.ma_sp) + '</div></td><td class="num">' + PM.num(it.so_luong) + '</td><td class="num">' + PM.money(it.don_gia) + '</td><td class="num"><b>' + PM.money(it.thanh_tien) + '</b></td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="mt-12" style="margin-left:auto;max-width:320px">' +
+        '<div class="sum-row total"><span>Tổng tiền nhập</span><b>' + PM.money(p.tong_tien) + '</b></div>' +
+        '<div class="sum-row"><span>Đã thanh toán</span><b class="text-green">' + PM.money(p.da_thanh_toan) + '</b></div>' +
+        '<div class="sum-row"><span>Còn nợ NCC</span><b class="' + (p.cong_no > 0 ? 'text-red' : '') + '">' + PM.money(p.cong_no) + '</b></div>' +
+        '</div>' +
+        (p.ghi_chu ? '<div class="mt-12"><div class="small muted" style="font-weight:600">Ghi chú</div><div style="font-size:13px;white-space:pre-wrap">' + PM.h(p.ghi_chu) + '</div></div>' : '');
+      m.foot = document.createElement('div');
+      m.foot.className = 'modal-foot';
+      var foot = '<button type="button" class="btn btn-outline" data-close>Đóng</button>';
+      if (admin && p.trang_thai !== 'HUY') {
+        foot = '<button type="button" class="btn btn-danger-soft foot-left" id="pd-cancel">' + PM.icon('trash', 15) + ' Hủy phiếu</button>' +
+          '<button type="button" class="btn btn-outline" id="pd-edit">' + PM.icon('edit', 15) + ' Sửa phiếu</button>' + foot;
+      }
+      m.foot.innerHTML = foot;
+      m.el.querySelector('.modal').appendChild(m.foot);
+      m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+      var ed = m.el.querySelector('#pd-edit');
+      if (ed) ed.addEventListener('click', function () { m.close(); openPurchaseForm(ma); });
+      var cc = m.el.querySelector('#pd-cancel');
+      if (cc) cc.addEventListener('click', function () { m.close(); cancelFlow(ma, p.ma_phieu); });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  function cancelFlow(ma, label) {
+    PM.promptDialog({
+      title: 'Hủy phiếu nhập ' + label, label: 'Lý do hủy phiếu', icon: 'alert', danger: true, okText: 'Xác nhận hủy phiếu',
+      placeholder: 'Ví dụ: Nhập nhầm số lượng, nhà cung cấp giao thiếu...',
+      hint: 'Tồn kho sẽ bị trừ lại đúng số lượng đã nhập và công nợ nhà cung cấp được giảm tương ứng. Nếu hàng đã bán hết, hệ thống sẽ không cho hủy để tránh tồn kho âm. Phiếu vẫn được lưu với trạng thái "Đã hủy".'
+    }).then(function (reason) {
+      if (!reason) return;
+      PM.call('purchases.cancel', { ma_phieu: ma, ly_do: reason }).then(function () {
+        PM.toast('Đã hủy phiếu nhập ' + ma + '.');
+        PM.refreshBoot(); loadList();
+      }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error', 7000); });
+    });
+  }
+
+  /* ---------------- Form tạo / sửa phiếu nhập ---------------- */
+
+  function productOptions(selected) {
+    var active = S.products.filter(function (p) { return p.trang_thai === 'DANG_BAN'; });
+    return '<option value="">— Chọn sản phẩm —</option>' + active.map(function (p) {
+      return '<option value="' + PM.h(p.ma_sp) + '" ' + (selected === p.ma_sp ? 'selected' : '') + '>' + PM.h(p.ten_sp) + ' (' + PM.h(p.ma_sp) + ') · tồn ' + PM.num(p.ton_kho) + '</option>';
+    }).join('');
+  }
+
+  function openPurchaseForm(ma) {
+    var editing = !!ma;
+    var m = PM.openModal({
+      size: 'lg', title: editing ? 'Sửa phiếu nhập ' + ma : 'Tạo phiếu nhập hàng', icon: 'truck',
+      body: PM.loadingHtml('Đang chuẩn bị biểu mẫu...'), footer: false
+    });
+    var loadPromise = editing ? PM.call('purchases.get', { ma_phieu: ma }) : Promise.resolve(null);
+    loadPromise.then(function (d) {
+      var p = d ? d.purchase : { ngay_nhap: PM.todayIso(), ma_ncc: '', da_thanh_toan: '', ghi_chu: '', trang_thai: 'HOAN_TAT' };
+      var lines = d ? d.items.map(function (it) { return { ma_sp: it.ma_sp, so_luong: it.so_luong, don_gia: it.don_gia }; }) : [{ ma_sp: '', so_luong: 1, don_gia: '' }];
+      var suppliers = S.suppliers.filter(function (s) { return s.trang_thai !== 'NGUNG' || (p.ma_ncc && s.ma_ncc === p.ma_ncc); });
+
+      m.body.innerHTML =
+        (editing ? '<div class="alert-box alert-warning mb-12">' + PM.icon('alert', 16) + '<div>Sửa phiếu sẽ <b>hoàn ngược toàn bộ</b> số lượng cũ rồi trừ/cộng lại theo nội dung mới, đồng thời điều chỉnh lại công nợ nhà cung cấp và giá nhập gần nhất. Không sửa được nếu hàng đã bán.</div></div>' : '') +
+        '<div class="form-grid cols-3 mb-12">' +
+          '<div class="field"><label>Ngày nhập <span class="req">*</span></label><input type="date" class="input" id="np-ngay" value="' + PM.escAttr(p.ngay_nhap) + '"></div>' +
+          '<div class="field span-2"><label>Nhà cung cấp</label><select class="input" id="np-ncc"><option value="">— Không chọn nhà cung cấp —</option>' +
+            suppliers.map(function (s) { return '<option value="' + PM.h(s.ma_ncc) + '" ' + (p.ma_ncc === s.ma_ncc ? 'selected' : '') + '>' + PM.h(s.ten_ncc) + ' (' + PM.h(s.ma_ncc) + ')' + (s.cong_no > 0 ? ' · nợ ' + PM.money(s.cong_no) : '') + '</option>'; }).join('') + '</select></div>' +
+        '</div>' +
+        '<div class="flex between mb-8"><div class="small strong">Danh sách hàng nhập</div>' +
+        '<div class="flex gap-6"><button type="button" class="btn btn-soft btn-sm" id="np-quick-add">' + PM.icon('plus', 14) + ' Thêm dòng</button>' +
+        (S.suppliers.length ? '' : '<span class="small muted">Chưa có nhà cung cấp — bạn có thể nhập không cần NCC.</span>') + '</div></div>' +
+        '<div class="line-items" id="np-lines"></div>' +
+        '<div class="form-grid cols-3 mt-12">' +
+          '<div class="field"><label>Đã thanh toán (đ)</label><input type="number" min="0" step="1000" class="input" id="np-paid" placeholder="Mặc định: trả đủ"><div class="hint">Để trống = trả đủ tổng tiền</div></div>' +
+          '<div class="field span-2"><label>Ghi chú</label><input class="input" id="np-note" value="' + PM.escAttr(p.ghi_chu || '') + '" placeholder="Số hóa đơn giấy, ghi chú giao hàng..."></div>' +
+        '</div>' +
+        '<div id="np-alert" class="mt-12"></div>';
+      m.foot = document.createElement('div');
+      m.foot.className = 'modal-foot';
+      m.foot.innerHTML = '<span class="foot-left small muted">Tồn kho & giá nhập gần nhất sẽ tự cập nhật khi lưu</span>' +
+        '<button type="button" class="btn btn-outline" data-close>Hủy</button>' +
+        '<button type="button" class="btn btn-primary" id="np-save">' + PM.icon('save', 16) + ' ' + (editing ? 'Lưu thay đổi' : 'Lưu phiếu nhập') + '</button>';
+      m.el.querySelector('.modal').appendChild(m.foot);
+      m.el.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+
+      var linesEl = m.el.querySelector('#np-lines');
+      var saveBtn = m.el.querySelector('#np-save');
+
+      function totalPaidDefault() {
+        return lines.reduce(function (s, l) { return s + (Math.round(Number(l.so_luong) || 0) * Math.round(Number(l.don_gia) || 0)); }, 0);
+      }
+
+      function drawLines() {
+        var html = '<div class="line-items-head"><span>Sản phẩm</span><span>Số lượng</span><span>Đơn giá nhập</span><span>Thành tiền</span><span></span></div>';
+        lines.forEach(function (l, idx) {
+          var amount = (Number(l.so_luong) || 0) * (Number(l.don_gia) || 0);
+          html += '<div class="line-item" data-idx="' + idx + '">' +
+            '<select class="input li-product" data-f="ma_sp">' + productOptions(l.ma_sp) + '</select>' +
+            '<input type="number" class="input" min="1" step="1" data-f="so_luong" value="' + PM.escAttr(l.so_luong) + '" placeholder="SL" aria-label="Số lượng">' +
+            '<input type="number" class="input" min="0" step="500" data-f="don_gia" value="' + PM.escAttr(l.don_gia) + '" placeholder="Đơn giá" aria-label="Đơn giá nhập">' +
+            '<span class="li-amount">' + PM.money(amount) + '</span>' +
+            '<button type="button" class="btn btn-danger-soft btn-icon" data-remove-line title="Xóa dòng" aria-label="Xóa dòng">' + PM.icon('x', 14) + '</button>' +
+            '</div>';
+        });
+        html += '<div class="line-total"><span>Tổng cộng</span><b id="np-total">' + PM.money(totalPaidDefault()) + '</b></div>';
+        linesEl.innerHTML = html;
+
+        linesEl.querySelectorAll('.line-item').forEach(function (row) {
+          var idx = Number(row.getAttribute('data-idx'));
+          row.querySelector('[data-f="ma_sp"]').addEventListener('change', function () {
+            lines[idx].ma_sp = this.value;
+            var prod = S.products.filter(function (x) { return x.ma_sp === this.value; }, this)[0];
+            if (prod) {
+              var priceInput = row.querySelector('[data-f="don_gia"]');
+              priceInput.value = prod.gia_nhap;
+              lines[idx].don_gia = prod.gia_nhap;
+              var qtyInput = row.querySelector('[data-f="so_luong"]');
+              if (!Number(qtyInput.value)) { qtyInput.value = 1; lines[idx].so_luong = 1; }
+            }
+          });
+          row.querySelector('[data-f="so_luong"]').addEventListener('input', function () {
+            lines[idx].so_luong = this.value;
+            row.querySelector('.li-amount').textContent = PM.money((Number(lines[idx].so_luong) || 0) * (Number(lines[idx].don_gia) || 0));
+            m.el.querySelector('#np-total').textContent = PM.money(totalPaidDefault());
+          });
+          row.querySelector('[data-f="don_gia"]').addEventListener('input', function () {
+            lines[idx].don_gia = this.value;
+            row.querySelector('.li-amount').textContent = PM.money((Number(lines[idx].so_luong) || 0) * (Number(lines[idx].don_gia) || 0));
+            m.el.querySelector('#np-total').textContent = PM.money(totalPaidDefault());
+          });
+          row.querySelector('[data-remove-line]').addEventListener('click', function () {
+            if (lines.length <= 1) { PM.toast('Phiếu nhập phải có ít nhất một sản phẩm.', 'warning'); return; }
+            lines.splice(idx, 1);
+            drawLines();
+          });
+        });
+      }
+      drawLines();
+
+      m.el.querySelector('#np-quick-add').addEventListener('click', function () {
+        lines.push({ ma_sp: '', so_luong: 1, don_gia: '' });
+        drawLines();
+        var rows = linesEl.querySelectorAll('.line-item');
+        var last = rows[rows.length - 1];
+        if (last) { var s = last.querySelector('select'); if (s) s.focus(); }
+      });
+
+      saveBtn.addEventListener('click', function () {
+        var items = [];
+        var error = '';
+        lines.forEach(function (l, i) {
+          l.ma_sp = (l.ma_sp || '').trim();
+          if (!l.ma_sp) return; // bỏ dòng trống
+          var qty = Math.round(Number(l.so_luong) || 0);
+          if (qty <= 0) { error = 'Dòng ' + (i + 1) + ': số lượng nhập phải lớn hơn 0.'; return; }
+          var price = Math.round(Number(l.don_gia) || 0);
+          if (price < 0 || l.don_gia === '') { error = 'Dòng ' + (i + 1) + ': vui lòng nhập đơn giá nhập.'; return; }
+          items.push({ ma_sp: l.ma_sp, so_luong: qty, don_gia: price });
+        });
+        if (error) { PM.toast(error, 'warning'); return; }
+        if (!items.length) { PM.toast('Vui lòng chọn ít nhất một sản phẩm nhập hàng.', 'warning'); return; }
+        var seen = {};
+        for (var i = 0; i < items.length; i++) {
+          if (seen[items[i].ma_sp]) { PM.toast('Sản phẩm bị trùng trong phiếu nhập. Hãy gộp số lượng vào cùng một dòng.', 'warning'); return; }
+          seen[items[i].ma_sp] = true;
+        }
+        var ngay = m.el.querySelector('#np-ngay').value;
+        if (!ngay) { PM.toast('Vui lòng chọn ngày nhập.', 'warning'); return; }
+        var paidVal = m.el.querySelector('#np-paid').value;
+        var payload = {
+          ma_phieu: editing ? ma : undefined,
+          ngay_nhap: ngay,
+          ma_ncc: m.el.querySelector('#np-ncc').value,
+          items: items,
+          ghi_chu: m.el.querySelector('#np-note').value.trim()
+        };
+        if (paidVal !== '') payload.da_thanh_toan = Math.round(Number(paidVal) || 0);
+        else if (editing) payload.da_thanh_toan = Math.min(d.purchase.da_thanh_toan, totalPaidDefault());
+        PM.setBtnLoading(saveBtn, true);
+        PM.call(editing ? 'purchases.update' : 'purchases.save', payload).then(function (res) {
+          PM.setBtnLoading(saveBtn, false);
+          var saved = res.purchase;
+          PM.toast(editing ? 'Đã cập nhật phiếu nhập ' + saved.ma_phieu + '.' : 'Đã tạo phiếu nhập ' + saved.ma_phieu + ' · Tồn kho đã được cộng.', 'success', 4000);
+          m.close();
+          PM.refreshBoot(); loadMeta(); loadList();
+        }).catch(function (e) {
+          PM.setBtnLoading(saveBtn, false);
+          m.el.querySelector('#np-alert').innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+          m.el.querySelector('#np-alert').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        });
+      });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  Pages.purchases = {
+    render: render,
+    destroy: function () {}
+  };
+})();
+</script>

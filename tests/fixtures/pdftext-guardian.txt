@@ -1,0 +1,53 @@
+HÓA ĐƠN GIÁ TRỊ GIA TĂNG	Ký hiệu(Serial):1C26MAF
+(VAT INVOICE)	Số(No.):2
+MCQT: M1-26-M1X4Q-11000000083
+Ngày (Date)01 tháng (month)01 năm (year)2026
+(Hóa đơn khởi tạo từ máy tính tiền)
+(E-invoice generated from cash register)
+Đơn vị bán hàng(Seller):CÔNG TY TNHH MỘT THÀNH VIÊN THƯƠNG MẠI VÀ ĐẦU TƯ LIÊN Á CHÂU
+Mã số thuế(Tax code):0310618188	Điện thoại (Tel):028 38328272
+Địa chỉ(Address):L2-VP-01, 346 Bến Vân Đồn, Phường Vĩnh Hội, TP Hồ Chí Minh
+Cửa hàng(Store):5341 - Guardian Huỳnh Tấn Phát 2
+Địa chỉ(Address):720 Huỳnh Tấn Phát, Phường Tân Mỹ, Thành phố Hồ Chí Minh, Việt Nam
+Tên người mua hàng(Buyer):trần thi tuyết hằng
+Tên đơn vị(Company's name):trần thi tuyết hằng
+Địa chỉ(Address):sap 12 lô G đường Tân Quy phường Tân Hưng
+Mã số thuế(Tax code):0313184242	Hình thức thanh toán(Payment method):TM/CK
+Ghi chú(Note):
+Đơn vị	Chiết	Thuế
+STT	Tên hàng hóa, dịch vụ	Số lượng Đơn giá	Thành tiền	Tiền thuế	Cộng
+tính	khấu	suất
+(No.)	(Description)	(Quantity)(Unit price)	(Amount)	(Tax amount)(Amount Incl VAT)
+(Unit)	(Discount)	(VAT rate)
+A	B	C	D	E	F	G = (D x E) - F H	I = G x H	J = G + I
+MONSAVON SUA TAM SUA HOA VANI
+1	CHAI	1	202,778	116,991	85,787.04	8%	6,862.96	92,650
+1L - 3019071
+SAC NGOC KHANG KEM DGSANG 30G -
+2	CHAI	1	273,148	40,972	232,175.93	8%	18,574.07	250,750
+3025782
+P/S KDR NGUA SAU RANG VT Y23 230G
+3	TUÝP	2	32,407	17,593	47,222.22	8%	3,777.78	51,000
+- 3028187
+(Hàng khuyến mãi không thu tiền)-SAC
+4 NGOC KHANG KEM DGSANG 30G -	CHAI	1	0	0	0	8%	0	0
+- MST: 0101300842 - www.einvoice.vn)
+3025782
+(Hàng khuyến mãi không thu tiền)-FG TUI
+5	CHIẾC	1	0	0	0	8%	0	0
+P/S HONG_ORAL - 3031069
+Tổng cộng(Summary):	175,556	365,185.19	29,214.81	394,400
+Tổng tiền chưa thuế GTGT(Sub total):	365,185.19
+Thuế suất GTGT(VAT rate):	8%	Tiền thuế GTGT(VAT amount):	29,214.81
+Tổng tiền thanh toán(Grand total):	394,400
+Số tiền viết bằng chữ(Amount in words):Ba trăm chín mươi tư nghìn bốn trăm đồng
+Người mua hàng (Buyer)	Người bán hàng (Seller)
+(Chữ ký số (nếu có))	(Chữ ký điện tử, Chữ ký số)
+(Digital signature (if any))	(E-Signature, Digital signature)
+Signature Valid
+Ký bởi: CÔNG TY TNHH MỘT THÀNH VIÊN THƯƠNG
+MẠI VÀ ĐẦU TƯ LIÊN Á CHÂU	(Xuất bởi phần mềm EInvoice, Công ty TNHH Phát triển công nghệ Thái Sơn
+Ký ngày: 01/01/2026
+Mã nhận hóa đơn(Code for checking): 47BEAA5RFG6	tra cứu tại(Tracking): https://guardian.einvoice.com.vn/tra-cuu-hoa-don
+(Cần kiểm tra, đối chiếu khi lập, giao, nhận hóa đơn/ Need to check, compare when making, delivering, receiving invoices)
+Trang 1/1

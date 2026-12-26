@@ -1,0 +1,320 @@
+<script>
+/* ==================================================================
+   Trang Tổng quan (Dashboard)
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var state = { mode: 'thang_nay', from: '', to: '', data: null };
+
+  function defaultCustomRange() {
+    var t = new Date();
+    var to = PM.todayIso();
+    var from = t.getFullYear() + '-' + PM.pad2(t.getMonth() + 1) + '-01';
+    return { from: from, to: to };
+  }
+
+  function kpiHtml(cls, iconName, label, value, sub) {
+    return '<div class="kpi ' + cls + '">' +
+      '<div class="kpi-icon">' + PM.icon(iconName, 20) + '</div>' +
+      '<div class="kpi-body"><div class="kpi-label">' + label + '</div>' +
+      '<div class="kpi-value">' + value + '</div>' +
+      (sub ? '<div class="kpi-sub">' + sub + '</div>' : '') + '</div></div>';
+  }
+
+  function render(view, params) {
+    var custom = defaultCustomRange();
+    if (params && (params.from || params.to)) {
+      state.mode = 'tuy_chinh';
+      state.from = params.from || custom.from;
+      state.to = params.to || custom.to;
+    } else if (!state.from) {
+      state.from = custom.from; state.to = custom.to;
+    }
+    // Dữ liệu Tổng quan đã được máy chủ gộp sẵn trong lần gọi bootstrap đầu tiên → vẽ ngay, không gọi thêm API.
+    if ((!params || (!params.from && !params.to)) && state.mode === 'thang_nay' && PM.takePreloadedDashboard) {
+      var pre = PM.takePreloadedDashboard();
+      if (pre && pre.kpis && pre.charts) {
+        state.data = pre;
+        if (pre.range) { state.from = pre.range.from; state.to = pre.range.to; }
+        draw(view, pre);
+        return;
+      }
+    }
+    view.innerHTML = skeletonHtml();
+    bindFilterEvents(view);
+    load(view);
+  }
+
+  function skeletonHtml() {
+    return '<div class="stat-grid mb-16">' +
+      '<div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div><div class="skeleton sk-kpi"></div>' +
+      '</div><div class="grid-2-1 mb-16"><div class="card card-pad"><div class="skeleton" style="height:260px"></div></div>' +
+      '<div class="card card-pad"><div class="skeleton" style="height:260px"></div></div></div>' +
+      '<div class="card card-pad"><div class="skeleton" style="height:220px"></div></div>';
+  }
+
+  function filterBarHtml() {
+    var modes = [
+      { k: 'hom_nay', t: 'Hôm nay' },
+      { k: 'thang_nay', t: 'Tháng này' },
+      { k: 'nam_nay', t: 'Năm nay' },
+      { k: 'tuy_chinh', t: 'Tùy chọn' }
+    ];
+    var html = '<div class="filter-bar">' +
+      '<div class="segmented" id="dash-modes">' +
+      modes.map(function (m) {
+        return '<button class="seg-btn ' + (state.mode === m.k ? 'active' : '') + '" data-mode="' + m.k + '">' + m.t + '</button>';
+      }).join('') +
+      '</div>' +
+      '<div class="date-inputs ' + (state.mode === 'tuy_chinh' ? '' : 'hidden') + '" id="dash-custom">' +
+      '<input type="date" class="input" id="dash-from" value="' + state.from + '" aria-label="Từ ngày">' +
+      '<span class="muted">→</span>' +
+      '<input type="date" class="input" id="dash-to" value="' + state.to + '" aria-label="Đến ngày">' +
+      '<button class="btn btn-soft btn-sm" id="dash-apply">' + PM.icon('filter', 15) + ' Áp dụng</button>' +
+      '</div>' +
+      '<div class="toolbar-spacer"></div>' +
+      '<button class="btn btn-outline btn-sm" id="dash-refresh">' + PM.icon('refresh', 15) + ' Làm mới</button>' +
+      '</div>';
+    return html;
+  }
+
+  function bindFilterEvents(view) {
+    // Các sự kiện gắn lại sau mỗi lần render nội dung
+  }
+
+  function bindContentEvents(view) {
+    var modesEl = view.querySelector('#dash-modes');
+    if (modesEl) {
+      modesEl.querySelectorAll('.seg-btn').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var mode = b.getAttribute('data-mode');
+          state.mode = mode;
+          if (mode === 'tuy_chinh') {
+            var c = defaultCustomRange();
+            if (!state.from || state.mode !== 'tuy_chinh') { }
+            view.querySelector('#dash-custom').classList.remove('hidden');
+            modesEl.querySelectorAll('.seg-btn').forEach(function (x) { x.classList.toggle('active', x === b); });
+            return;
+          }
+          load(view);
+        });
+      });
+    }
+    var applyBtn = view.querySelector('#dash-apply');
+    if (applyBtn) {
+      applyBtn.addEventListener('click', function () {
+        var f = view.querySelector('#dash-from').value;
+        var t = view.querySelector('#dash-to').value;
+        if (!f || !t) { PM.toast('Vui lòng chọn đủ ngày bắt đầu và kết thúc.', 'warning'); return; }
+        if (f > t) { PM.toast('Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.', 'warning'); return; }
+        state.from = f; state.to = t;
+        load(view);
+      });
+    }
+    var rf = view.querySelector('#dash-refresh');
+    if (rf) rf.addEventListener('click', function () { load(view); });
+    view.querySelectorAll('[data-goto]').forEach(function (el) {
+      el.addEventListener('click', function () { PM.navigate(el.getAttribute('data-goto')); });
+    });
+    view.querySelectorAll('[data-sale]').forEach(function (el) {
+      el.addEventListener('click', function () { openSaleDetail(el.getAttribute('data-sale')); });
+    });
+  }
+
+  function load(view) {
+    PM.destroyCharts();
+    var payload = { mode: state.mode };
+    if (state.mode === 'tuy_chinh') { payload.from = state.from; payload.to = state.to; }
+    PM.call('dashboard.get', payload).then(function (data) {
+      state.data = data;
+      if (data.range) { state.from = data.range.from; state.to = data.range.to; }
+      draw(view, data);
+      bindContentEvents(view);
+    }).catch(function (e) {
+      view.innerHTML = '<div class="card card-pad">' + PM.emptyHtml('alert', 'Không tải được tổng quan', PM.errorMessage(e)) +
+        '<div class="text-center"><button class="btn btn-primary" id="dash-retry">' + PM.icon('refresh', 16) + ' Thử lại</button></div></div>';
+      var b = view.querySelector('#dash-retry');
+      if (b) b.addEventListener('click', function () { load(view); });
+    });
+  }
+
+  function draw(view, data) {
+    var k = data.kpis;
+    var p = data.profit;
+    var isAdmin = data.user && data.user.isAdmin;
+    var html = filterBarHtml();
+
+    // Hàng KPI chính
+    html += '<div class="stat-grid mb-16">' +
+      kpiHtml('pink', 'coins', 'Doanh thu hôm nay', PM.money(k.doanh_thu_hom_nay), '<b>' + PM.num(k.so_hoa_don_hom_nay) + '</b> hóa đơn') +
+      kpiHtml('blue', 'chart', 'Doanh thu kỳ', PM.money(k.doanh_thu_ky), 'Tháng này: <b>' + PM.money(k.doanh_thu_thang) + '</b>') +
+      kpiHtml('green', 'wallet', 'Tiền thực thu', PM.money(k.tien_thu_ky), '<b>' + PM.num(k.so_hoa_don) + '</b> hóa đơn trong kỳ') +
+      kpiHtml('amber', 'truck', 'Tiền nhập hàng', PM.money(k.tien_nhap_ky), '<b>' + PM.num(k.so_phieu_nhap_ky) + '</b> phiếu nhập trong kỳ') +
+      '</div>';
+
+    // Hàng KPI phụ
+    html += '<div class="stat-grid mb-16">' +
+      kpiHtml('purple', 'warehouse', 'Giá trị tồn kho', PM.money(k.gia_tri_ton_kho), '<b>' + PM.num(k.san_pham_dang_ban) + '</b> sản phẩm đang bán') +
+      kpiHtml('red', 'alert', 'Sản phẩm sắp hết', PM.num(k.san_pham_sap_het) + ' SP', '<a href="#/inventory?low=1">Xem danh sách</a>') +
+      kpiHtml('blue', 'user', 'Công nợ khách hàng', PM.money(k.cong_no_khach), 'Khách còn nợ cửa hàng') +
+      kpiHtml('pink', 'bank', 'Công nợ nhà cung cấp', PM.money(k.cong_no_ncc), 'Cửa hàng còn nợ NCC') +
+      '</div>';
+
+    // Lợi nhuận ước tính (chỉ admin)
+    if (p) {
+      html += '<div class="card card-pad mb-16" style="background:linear-gradient(135deg,#FFFFFF,#FFF6F9);border:1px solid #ECDCE4">' +
+        '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('sparkle', 17) + '</span>Lợi nhuận ước tính trong kỳ</div>' +
+        '<span class="card-sub">Doanh thu − giá vốn − chi phí</span></div>' +
+        '<div class="summary-cards" style="margin-bottom:0">' +
+        '<div class="sum-card"><div class="sc-label">Doanh thu</div><div class="sc-value">' + PM.money(p.revenue) + '</div></div>' +
+        '<div class="sum-card"><div class="sc-label">Giá vốn hàng bán</div><div class="sc-value">' + PM.money(p.cogs) + '</div></div>' +
+        '<div class="sum-card"><div class="sc-label">Lợi nhuận gộp</div><div class="sc-value">' + PM.money(p.gross) + '</div></div>' +
+        '<div class="sum-card"><div class="sc-label">Chi phí hoạt động</div><div class="sc-value">' + PM.money(p.expenses) + '</div></div>' +
+        '<div class="sum-card" style="background:#fff"><div class="sc-label">Lợi nhuận ước tính</div><div class="sc-value" style="color:' + (p.profit >= 0 ? 'var(--green)' : 'var(--red)') + '">' + PM.money(p.profit) + '</div></div>' +
+        '<div class="sum-card"><div class="sc-label">Tỷ suất lợi nhuận</div><div class="sc-value">' + PM.num(p.margin) + '%</div></div>' +
+        '</div></div>';
+    }
+
+    // Biểu đồ doanh thu + nhóm sản phẩm
+    html += '<div class="grid-2-1 mb-16">' +
+      '<div class="card card-pad">' +
+        '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('chart', 17) + '</span>Doanh thu & tiền thu</div>' +
+        '<span class="card-sub">' + PM.h(data.range.label) + '</span></div>' +
+        '<div class="chart-box"><canvas id="chart-revenue"></canvas></div>' +
+      '</div>' +
+      '<div class="card card-pad">' +
+        '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('layers', 17) + '</span>Theo nhóm sản phẩm</div>' +
+        '<span class="card-sub">Tỷ trọng doanh thu theo nhóm</span></div>' +
+        '<div class="chart-box"><canvas id="chart-category"></canvas></div>' +
+      '</div>' +
+      '</div>';
+
+    // So sánh nhập / bán 6 tháng
+    html += '<div class="card card-pad mb-16">' +
+      '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('chart', 17) + '</span>So sánh bán hàng & nhập hàng</div>' +
+      '<span class="card-sub">6 tháng gần nhất</span></div>' +
+      '<div class="chart-box"><canvas id="chart-compare"></canvas></div>' +
+      '</div>';
+
+    // Danh sách: sắp hết hàng, bán chạy, hóa đơn gần đây
+    html += '<div class="grid-3">' +
+      '<div class="card card-pad">' +
+        '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('alert', 17) + '</span>Sắp hết hàng</div>' +
+        '<a href="#/inventory?low=1" class="small">Xem tất cả</a></div>' +
+        (data.lowStock.length ? '<ul class="list-clean">' + data.lowStock.map(function (it) {
+          return '<li class="low-item"><span class="li-name">' + PM.h(it.ten_sp) + '</span>' +
+            (it.trang_thai === 'HET_HANG' ? '<span class="badge badge-red">Hết</span>' : '<span class="badge badge-amber">' + PM.num(it.ton_kho) + '/' + PM.num(it.ton_toi_thieu) + '</span>') +
+            '<span class="li-stock">' + PM.h(it.don_vi_tinh) + '</span></li>';
+        }).join('') + '</ul>' : '<div class="empty" style="padding:22px 8px"><div class="empty-icon">' + PM.icon('check', 24) + '</div><h4>Kho hàng ổn định</h4><p>Tất cả sản phẩm đều còn đủ hàng.</p></div>') +
+      '</div>' +
+      '<div class="card card-pad">' +
+        '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('sparkle', 17) + '</span>Sản phẩm bán chạy</div>' +
+        '<span class="card-sub">' + PM.h(data.range.label) + '</span></div>' +
+        (data.topProducts.length ? '<ul class="list-clean">' + data.topProducts.map(function (it, idx) {
+          return '<li class="low-item"><span class="badge badge-pink">#' + (idx + 1) + '</span><span class="li-name">' + PM.h(it.ten_sp) + '</span>' +
+            '<span class="li-stock">' + PM.num(it.so_luong) + ' · <b class="text-pink">' + PM.money(it.doanh_thu) + '</b></span></li>';
+        }).join('') + '</ul>' : '<div class="empty" style="padding:22px 8px"><p>Chưa có dữ liệu bán hàng trong kỳ.</p></div>') +
+      '</div>' +
+      '<div class="card card-pad">' +
+        '<div class="card-head"><div class="card-title"><span class="ct-icon">' + PM.icon('receipt', 17) + '</span>Hóa đơn gần đây</div>' +
+        '<button class="btn btn-soft btn-sm" data-goto="pos">' + PM.icon('plus', 14) + ' Bán hàng</button></div>' +
+        (data.recentSales.length ? '<ul class="list-clean">' + data.recentSales.map(function (s) {
+          return '<li class="recent-item" data-sale="' + PM.h(s.ma_hoa_don) + '">' +
+            '<span class="ri-icon">' + PM.icon('receipt', 16) + '</span>' +
+            '<div class="ri-main"><div class="ri-code">' + PM.h(s.ma_hoa_don) + (s.trang_thai === 'HUY' ? ' <span class="badge badge-red">Đã hủy</span>' : '') + '</div>' +
+            '<div class="ri-sub">' + PM.dateVn(s.ngay_ban) + ' · ' + PM.h(s.ten_kh || 'Khách lẻ') + '</div></div>' +
+            '<span class="ri-amount">' + PM.money(s.doanh_thu) + '</span></li>';
+        }).join('') + '</ul>' : '<div class="empty" style="padding:22px 8px"><p>Chưa có hóa đơn nào.</p></div>') +
+      '</div>' +
+      '</div>';
+
+    view.innerHTML = html;
+    bindContentEvents(view);
+
+    // Vẽ biểu đồ
+    try {
+      PM.makeChart('chart-revenue', data.charts.revenue.labels.length > 40 ? 'line' : 'bar',
+        data.charts.revenue.labels, data.charts.revenue.datasets);
+      if (data.charts.category.labels.length) {
+        PM.makeChart('chart-category', 'doughnut', data.charts.category.labels, data.charts.category.datasets, { legend: true });
+      } else {
+        var c = document.getElementById('chart-category');
+        if (c) c.parentElement.innerHTML = '<div class="empty"><div class="empty-icon">' + PM.icon('flower', 26) + '</div><h4>Chưa có doanh thu</h4><p>Chưa bán được sản phẩm nào trong kỳ này.</p></div>';
+      }
+      PM.makeChart('chart-compare', 'bar', data.charts.compare.labels, data.charts.compare.datasets);
+    } catch (e) { /* biểu đồ lỗi không làm hỏng trang */ }
+  }
+
+  /* ---------------- Xem nhanh hóa đơn ---------------- */
+
+  function openSaleDetail(ma) {
+    var m = PM.openModal({ size: 'md', title: 'Hóa đơn ' + ma, icon: 'receipt', body: PM.loadingHtml('Đang tải hóa đơn...'), footer: '<button class="btn btn-outline" data-close>Đóng</button>' });
+    m.el.querySelector('[data-close]').addEventListener('click', m.close);
+    PM.call('sales.get', { ma_hoa_don: ma }).then(function (d) {
+      var s = d.sale;
+      var isAdmin = PM.state.boot && PM.state.boot.user && PM.state.boot.user.isAdmin;
+      var body = '<div class="meta-row"><span class="mr-label">Ngày bán</span><span class="mr-value">' + PM.dateVn(s.ngay_ban) + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Khách hàng</span><span class="mr-value">' + PM.h(s.ten_kh || 'Khách lẻ') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Trạng thái</span><span class="mr-value">' + (s.trang_thai === 'HUY' ? '<span class="badge badge-red">Đã hủy</span>' : '<span class="badge badge-green">Hoàn tất</span>') + '</span></div>' +
+        '<div class="meta-row"><span class="mr-label">Người tạo</span><span class="mr-value">' + PM.h(s.nguoi_tao || '—') + '</span></div>' +
+        '<div class="mt-12 table-wrap"><table class="table table-compact"><thead><tr><th>Sản phẩm</th><th class="num">SL</th><th class="num">Đơn giá</th><th class="num">Thành tiền</th></tr></thead><tbody>' +
+        d.items.map(function (it) {
+          return '<tr><td>' + PM.h(it.ten_sp) + '</td><td class="num">' + PM.num(it.so_luong) + '</td><td class="num">' + PM.money(it.don_gia) + '</td><td class="num">' + PM.money(it.thanh_tien) + '</td></tr>';
+        }).join('') + '</tbody></table></div>' +
+        '<div class="mt-12" style="margin-left:auto;max-width:320px">' +
+        '<div class="sum-row"><span>Tạm tính</span><b>' + PM.money(s.tong_tien) + '</b></div>' +
+        (s.giam_gia ? '<div class="sum-row"><span>Giảm giá</span><b>-' + PM.money(s.giam_gia) + '</b></div>' : '') +
+        '<div class="sum-row total"><span>Thanh toán</span><b>' + PM.money(s.tong_tien - s.giam_gia) + '</b></div>' +
+        '<div class="sum-row"><span>Đã thu</span><b>' + PM.money(s.thanh_toan) + '</b></div>' +
+        (s.cong_no ? '<div class="sum-row"><span>Còn nợ</span><b class="text-red">' + PM.money(s.cong_no) + '</b></div>' : '') +
+        (isAdmin && d.profit !== null && d.profit !== undefined ? '<div class="sum-row"><span>Lợi nhuận</span><b class="text-green">' + PM.money(d.profit) + '</b></div>' : '') +
+        '</div>';
+      m.body.innerHTML = body;
+      var foot = '<button class="btn btn-outline" data-close>Đóng</button><button class="btn btn-primary" id="sale-print">' + PM.icon('print', 16) + ' In hóa đơn</button>';
+      if (isAdmin && s.trang_thai !== 'HUY') foot = '<button class="btn btn-danger-soft foot-left" id="sale-cancel">' + PM.icon('trash', 15) + ' Hủy hóa đơn</button>' + foot;
+      m.foot.innerHTML = foot;
+      m.foot.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', m.close); });
+      m.foot.querySelector('#sale-print').addEventListener('click', function () { printSale(s.ma_hoa_don); });
+      var cb = m.foot.querySelector('#sale-cancel');
+      if (cb) cb.addEventListener('click', function () { cancelSaleFlow(s.ma_hoa_don, function () { m.close(); if (window.location.hash.indexOf('dashboard') >= 0) load(document.getElementById('view')); }); });
+    }).catch(function (e) {
+      m.body.innerHTML = '<div class="alert-box alert-danger">' + PM.icon('alert', 16) + '<div>' + PM.h(PM.errorMessage(e)) + '</div></div>';
+    });
+  }
+
+  function printSale(ma) {
+    PM.call('sales.receipt', { ma_hoa_don: ma }).then(function (r) {
+      var w = window.open('', '_blank', 'width=420,height=640');
+      if (!w) { PM.toast('Trình duyệt đã chặn cửa sổ in. Hãy cho phép popup rồi thử lại.', 'warning'); return; }
+      w.document.open(); w.document.write(r.html); w.document.close();
+      setTimeout(function () { try { w.focus(); w.print(); } catch (e) {} }, 350);
+    }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+  }
+
+  function cancelSaleFlow(ma, done) {
+    PM.promptDialog({ title: 'Hủy hóa đơn ' + ma, label: 'Lý do hủy', placeholder: 'Ví dụ: Khách trả hàng, nhập nhầm...', okText: 'Xác nhận hủy', danger: true, icon: 'alert',
+      hint: 'Tồn kho sẽ được hoàn lại, công nợ khách hàng được giảm tương ứng. Lịch sử vẫn được giữ lại.'
+    }).then(function (reason) {
+      if (!reason) return;
+      PM.toast('Đang hủy hóa đơn...', 'info', 1500);
+      PM.call('sales.cancel', { ma_hoa_don: ma, ly_do: reason }).then(function () {
+        PM.toast('Đã hủy hóa đơn ' + ma + '.');
+        PM.refreshBoot();
+        if (done) done(); else if (window.Pages.dashboard && PM.state.currentRoute === 'dashboard') load(document.getElementById('view'));
+      }).catch(function (e) { PM.toast(PM.errorMessage(e), 'error'); });
+    });
+  }
+
+  Pages.dashboard = {
+    render: render,
+    destroy: function () { PM.destroyCharts(); },
+    openSaleDetail: openSaleDetail,
+    printSale: printSale,
+    cancelSaleFlow: cancelSaleFlow
+  };
+  PM.printSale = printSale;
+  PM.openSaleDetail = openSaleDetail;
+})();
+</script>

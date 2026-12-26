@@ -1,0 +1,233 @@
+<script>
+/* ==================================================================
+   Trang Hướng dẫn sử dụng
+   ================================================================== */
+(function () {
+  'use strict';
+  window.Pages = window.Pages || {};
+
+  var SECTIONS = [
+    {
+      id: 'bat-dau', icon: 'sparkle', title: 'Bắt đầu nhanh trong 5 phút',
+      body: function () {
+        return '<p><b>' + PM.h(PM.storeName()) + '</b> là web quản lý cửa hàng tạp hóa: bán hàng, nhập hàng, kho, hóa đơn PDF và báo cáo — dùng ngay trên trình duyệt, không cần cài đặt.</p>' +
+          '<ol>' +
+            '<li><b>Bước 1 – Khởi tạo:</b> Lần đầu mở hệ thống, bấm <kbd>Khởi tạo hệ thống</kbd>. Hệ thống tự tạo cơ sở dữ liệu, kho lưu hóa đơn PDF, sao lưu và dữ liệu mẫu để bạn làm quen.</li>' +
+            '<li><b>Bước 2 – Cài đặt cửa hàng:</b> Vào <b>Cài đặt</b>, nhập tên cửa hàng, địa chỉ, số điện thoại, mã số thuế và danh sách email quản trị / nhân viên.</li>' +
+            '<li><b>Bước 3 – Kiểm tra hàng hóa:</b> Vào <b>Sản phẩm</b> để sửa/xóa hàng mẫu và thêm hàng thật của cửa hàng (hoặc giữ nguyên nếu phù hợp).</li>' +
+            '<li><b>Bước 4 – Nhập hàng & bán hàng:</b> Tạo phiếu nhập để cộng tồn kho, sau đó dùng màn hình <b>Bán hàng (POS)</b> để bán và in hóa đơn.</li>' +
+            '<li><b>Bước 5 – Hóa đơn điện tử:</b> Kéo thả file PDF hóa đơn vào mục <b>Hóa đơn điện tử</b>; kiểm tra dữ liệu tự đọc rồi bấm lưu.</li>' +
+          '</ol>' +
+          '<div class="guide-tip"><b>Mẹo:</b> Hãy sao lưu ngay sau khi nhập liệu quan trọng — vào <b>Cài đặt → Sao lưu ngay</b>. Hệ thống cũng tự sao lưu mỗi ngày.</div>';
+      }
+    },
+    {
+      id: 'giao-dien', icon: 'layers', title: 'Làm quen giao diện',
+      body: function () {
+        return '<p>Giao diện gồm 3 phần chính:</p>' +
+          '<ul>' +
+            '<li><b>Thanh bên trái (menu):</b> di chuyển nhanh giữa các mục: Tổng quan, Bán hàng, Hóa đơn điện tử, Sản phẩm, Nhập hàng, Kho hàng, Nhà cung cấp, Khách hàng, Báo cáo, Cài đặt, Hướng dẫn.</li>' +
+            '<li><b>Thanh trên cùng:</b> hiển thị tên trang hiện tại, nút mở/đóng menu trên điện thoại và tài khoản đang đăng nhập (kèm vai trò Quản trị / Nhân viên).</li>' +
+            '<li><b>Vùng nội dung:</b> nơi làm việc chính. Mỗi mục đều có ô tìm kiếm nhanh, bộ lọc và phân trang để tìm dữ liệu chỉ trong vài giây.</li>' +
+          '</ul>' +
+          '<p>Trên điện thoại, menu được ẩn vào nút ☰ ở góc trên bên trái. Màn hình bán hàng tự chuyển giỏ hàng thành nút nổi ở góc dưới bên phải.</p>' +
+          '<div class="guide-tip">Mọi thao tác thành công hay lỗi đều hiện thông báo (màu xanh = thành công, đỏ = lỗi, vàng = cần chú ý) ở góc trên bên phải. Các thao tác xóa / hủy luôn hỏi xác nhận trước.</div>';
+      }
+    },
+    {
+      id: 'dashboard', icon: 'home', title: 'Tổng quan (Dashboard)',
+      body: function () {
+        return '<p>Trang <b>Tổng quan</b> cho bạn cái nhìn toàn cảnh về cửa hàng:</p>' +
+          '<ul>' +
+            '<li><b>Thẻ số liệu (KPI):</b> doanh thu hôm nay, doanh thu kỳ, tiền thực thu, tiền nhập hàng, giá trị tồn kho, hàng sắp hết, công nợ khách hàng và nợ nhà cung cấp.</li>' +
+            '<li><b>Bộ lọc thời gian:</b> Hôm nay · Tháng này · Năm nay · Tùy chọn (chọn khoảng ngày bất kỳ).</li>' +
+            '<li><b>3 biểu đồ:</b> doanh thu theo thời gian (cột hoặc đường), tỷ trọng doanh thu theo danh mục (biểu đồ vành khuyên), so sánh nhập – bán 6 tháng gần nhất.</li>' +
+            '<li><b>Danh sách nhanh:</b> sản phẩm sắp hết cần nhập thêm, sản phẩm bán chạy và hóa đơn bán gần đây (bấm vào để xem chi tiết, in lại hoặc hủy hóa đơn nếu là quản trị viên).</li>' +
+          '</ul>' +
+          '<p><b>Quản trị viên</b> còn thấy thẻ <b>Lợi nhuận ước tính</b> = Doanh thu − Giá vốn hàng bán − Chi phí hoạt động. Nhân viên không thấy chỉ số này.</p>';
+      }
+    },
+    {
+      id: 'ban-hang', icon: 'cart', title: 'Bán hàng (POS)',
+      body: function () {
+        return '<ol>' +
+            '<li>Vào mục <b>Bán hàng (POS)</b>. Chọn sản phẩm bằng cách bấm vào thẻ sản phẩm (có thể tìm nhanh theo tên hoặc lọc theo danh mục).</li>' +
+            '<li>Trong giỏ hàng bên phải, tăng/giảm số lượng bằng nút <kbd>−</kbd> <kbd>+</kbd> hoặc bấm thẳng vào số lượng để nhập.</li>' +
+            '<li>Chọn <b>khách hàng</b> nếu khách quen (bấm “+ Khách mới” để thêm nhanh ngay tại quầy). Khách lẻ không cần chọn.</li>' +
+            '<li>Nhập <b>giảm giá</b> nếu có (số tiền), chọn <b>phương thức thanh toán</b> (tiền mặt / chuyển khoản / khác).</li>' +
+            '<li>Nhập <b>tiền khách đưa</b> để phần mềm tính tiền thối; hoặc nhập <b>số tiền khách trả</b> ít hơn tổng tiền — phần còn lại tự ghi vào <b>công nợ</b> của khách (bắt buộc phải chọn khách hàng).</li>' +
+            '<li>Bấm <kbd>Thanh toán</kbd>. Hóa đơn được lưu, tồn kho trừ ngay và bạn có thể bấm <b>In hóa đơn</b> để in.</li>' +
+          '</ol>' +
+          '<div class="guide-tip"><b>Quy tắc tồn kho:</b> Hệ thống không cho bán vượt tồn kho. Nếu quản trị viên bật “Cho phép bán vượt tồn” trong Cài đặt, khi gặp hàng không đủ, phần mềm sẽ hỏi xác nhận trước khi cho phép bán vượt.</div>' +
+          '<p><b>Tab “Lịch sử bán hàng”:</b> tra cứu hóa đơn theo mã, khách hàng, trạng thái; bấm <b>Xem</b> để xem chi tiết, in lại, hoặc <b>Hủy hóa đơn</b> (quản trị viên, bắt buộc nhập lý do — tồn kho được hoàn lại, công nợ khách giảm tương ứng).</p>' +
+          '<p><b>Sửa giá bán:</b> khi quản trị viên bật “Cho phép sửa giá bán”, ô đơn giá trong giỏ hàng có thể sửa được cho từng dòng.</p>';
+      }
+    },
+    {
+      id: 'hoa-don', icon: 'file', title: 'Hóa đơn điện tử PDF (quan trọng)',
+      body: function () {
+        return '<p>Đây là mục được ưu tiên nhất: lưu trữ <b>file PDF gốc</b> của hóa đơn đầu vào / đầu ra, đồng thời tự trích xuất thông tin để tra cứu và đối chiếu.</p>' +
+          '<p><b>Cách tải hóa đơn lên:</b></p>' +
+          '<ol>' +
+            '<li>Bấm <kbd>Tải hóa đơn PDF lên</kbd>.</li>' +
+            '<li>Chọn loại: <b>Hóa đơn đầu vào</b> (mua vào) hoặc <b>Hóa đơn đầu ra</b> (bán ra).</li>' +
+            '<li><b>Kéo thả nhiều file PDF cùng lúc</b> vào khung, hoặc bấm chọn file từ máy tính. Mỗi file tối đa theo cài đặt (mặc định 10MB).</li>' +
+            '<li>Với từng file, phần mềm <b>tự động đọc dữ liệu</b> (ưu tiên XML gốc nhúng trong PDF; nếu không có thì tự đọc lớp văn bản của PDF ngay trong ứng dụng; PDF scan ảnh không có lớp văn bản sẽ được OCR dự phòng) và mở màn hình <b>xem lại</b>: bên trái là file PDF gốc, bên phải là các ô thông tin đã đọc được (mẫu số, ký hiệu, số hóa đơn, ngày lập, tên người bán, MST, tiền trước thuế, thuế GTGT, tổng thanh toán).</li>' +
+            '<li>Kiểm tra <b>Hàng hóa trên hóa đơn</b> (tên hàng, ĐVT, số lượng, đơn giá, thành tiền, VAT): sửa trực tiếp nếu cần — thành tiền tự tính lại khi đổi số lượng/đơn giá; bấm <kbd>Thêm dòng</kbd> nếu hóa đơn có hàng chưa đọc được; nút <b>Xóa</b> ở từng dòng hoặc <b>Xóa tất cả</b> để bỏ dòng không cần lưu (có xác nhận). Nếu tổng thành tiền khác tiền trước thuế, hệ thống cảnh báo kèm nút <kbd>Dùng tổng này</kbd>.<br><b>Tự động không nhập kho:</b> dòng <b>phí giao hàng / vận chuyển / dịch vụ</b>, <b>hàng tặng / quà tặng</b>, <b>chiết khấu / giảm giá / khuyến mãi</b> hoặc <b>đơn giá 0đ</b> được gắn nhãn “Không nhập kho · lý do” (vẫn giữ trên hóa đơn, không tạo sản phẩm, không cộng tồn kho, không tính công nợ NCC).</li>' +
+            '<li>Với <b>hóa đơn đầu vào</b>: giữ tick <b>“Tạo phiếu nhập hàng &amp; cộng tồn kho từ hóa đơn này”</b> (và nhập số đã thanh toán nếu trả một phần) để phần mềm tự tạo phiếu nhập, cộng tồn kho, cập nhật giá nhập và công nợ nhà cung cấp. Hệ thống tự <b>lọc sản phẩm trùng / gần trùng tên</b> (khác dấu, hoa thường, cách ghi “455 ml” / “455ml”, thêm/bớt từ phụ…) để <b>cộng dồn vào tồn kho đang có</b>; các dòng trùng nhau tự gộp số lượng; khác dung tích, lon/chai, hương vị hay có/không đường thì không gộp. Sản phẩm chưa có sẽ được tạo mới với giá bán tạm bằng giá nhập — bạn cập nhật lại giá bán sau. Nếu chỉ còn toàn dòng phí / hàng tặng / chiết khấu / 0đ, ô tạo phiếu nhập tự bỏ tích và khóa lại (hệ thống báo không có mặt hàng phù hợp để nhập kho).</li>' +
+            '<li>Kiểm tra, sửa/bổ sung các trường còn thiếu (có nhãn “chưa đọc được”) rồi bấm <kbd>Lưu hóa đơn</kbd>. Nếu còn file khác trong hàng đợi, phần mềm tự mở file tiếp theo.</li>' +
+          '</ol>' +
+          '<p><b>Ưu tiên XML gốc:</b> nếu bạn có file XML của hóa đơn điện tử, hãy mở mục “Ưu tiên XML gốc” trong màn hình xem lại, dán XML hoặc chọn file XML. Dữ liệu đọc từ XML chính xác tuyệt đối và được ưu tiên hơn kết quả đọc từ PDF.</p>' +
+          '<p><b>Không tự đoán:</b> phần mềm chỉ điền những trường đọc được thực sự. Trường nào không đọc được sẽ để trống và gắn nhãn cảnh báo — bạn là người quyết định cuối cùng trước khi lưu.</p>' +
+          '<p><b>Tự phát hiện trùng hóa đơn:</b> ngay sau khi đọc PDF và mỗi lần bạn sửa số hóa đơn / ký hiệu / mẫu số (ở màn hình xem lại hoặc cửa sổ Sửa), hệ thống tự so khớp với các hóa đơn đang hoạt động (không phân biệt hoa/thường, khoảng trắng). Nếu trùng → khung cảnh báo đỏ kèm mã hóa đơn đã có và <b>nút Lưu bị khóa</b>; hãy sửa lại số/ký hiệu nếu là hóa đơn khác. Trường hợp đặc biệt (bản điều chỉnh/thay thế), <b>chỉ quản trị viên</b> mới thấy ô tích *“Tôi đã kiểm tra kỹ và muốn lưu như một hóa đơn riêng”* để mở khóa lưu; nhân viên không thể vượt qua kể cả khi gọi thẳng máy chủ. File cũ không bao giờ bị ghi đè (bản mới có hậu tố _2, _3…).</p>' +
+          '<p><b>Tên &amp; vị trí file lưu:</b> tự động đặt theo chuẩn <code>HD_YYYYMMDD_NCC001_000123.pdf</code> (ngày lập _ mã nhà cung cấp hoặc MST _ số hóa đơn), lưu theo tháng lập <code>HOA_DON_DAU_VAO/YYYY-MM</code> hoặc <code>HOA_DON_DAU_RA/YYYY-MM</code>, chế độ riêng tư. Với file đã lưu trước đó, quản trị viên bấm <b>Sắp xếp theo tháng</b> để đưa vào đúng thư mục con (không xóa file gốc).</p>' +
+          '<p><b>Xem &amp; tra cứu:</b> bảng danh sách có bộ lọc theo từ khóa, loại hóa đơn, tháng lập và trạng thái. Bấm <b>Xem</b> để xem file PDF ngay trong trình duyệt hoặc tải PDF về máy. Trong cửa sổ xem chi tiết, mỗi dòng hàng hóa có nút <b>Xóa</b> (có xác nhận): xóa dòng phí / hàng tặng / chiết khấu / 0đ trên hóa đơn đã nhập kho chỉ cập nhật hóa đơn, <b>không làm thay đổi tồn kho</b>; xóa dòng hàng hóa thật sẽ tự đồng bộ lại phiếu nhập, tồn kho &amp; công nợ NCC.</p>' +
+          '<p><b>Sửa thông tin / hàng hóa:</b> bấm <b>Sửa</b> để cập nhật metadata và danh sách hàng hóa (tên hàng, ĐVT, số lượng, đơn giá, thành tiền tự tính, VAT); mỗi dòng có nút <b>Xóa</b> và có nút <b>Xóa tất cả</b> (có xác nhận) — file PDF gốc <b>không bị ghi đè</b>.</p>' +
+          '<ul>' +
+            '<li><b>Hóa đơn đầu vào chưa nhập kho:</b> ô <b>“Tạo phiếu nhập hàng &amp; tự động cộng tồn kho”</b> mặc định tích sẵn khi đã có hàng hóa và tự tích khi bạn thêm dòng hàng hóa bình thường. Lưu là tồn kho, giá nhập, công nợ NCC cập nhật ngay; hoặc bấm <b>Tạo phiếu nhập từ hóa đơn</b> trong cửa sổ xem chi tiết. Nếu chỉ có dòng phí / hàng tặng / chiết khấu / 0đ, ô này tự bỏ tích và khóa lại cho tới khi có hàng hóa bình thường.</li>' +
+            '<li><b>Hóa đơn đã nhập kho:</b> ô <b>“Tự động đồng bộ phiếu nhập &amp; tồn kho khi sửa / thêm hàng hóa”</b> mặc định tích sẵn. Khi bạn sửa số lượng, đơn giá, thêm hoặc xóa dòng hàng hóa thật rồi lưu, hệ thống hoàn ngược số cũ và áp dụng số mới vào đúng phiếu nhập đó, tính lại tồn kho, giá nhập và công nợ NCC (không đồng bộ được nếu hàng đã bán không đủ tồn để hoàn ngược). Chỉ xóa dòng phí / hàng tặng / chiết khấu / 0đ thì phiếu nhập, tồn kho &amp; công nợ giữ nguyên. Hóa đơn đã nhập kho không thể lưu khi không còn dòng hàng hóa nhập kho nào.</li>' +
+            '<li><b>Hóa đơn chưa có hàng hóa:</b> trong cửa sổ xem chi tiết bấm <b>Thêm hàng hóa &amp; nhập kho</b> để nhập tay tên hàng, số lượng, đơn giá, thành tiền rồi lưu — kho tự cập nhật.</li>' +
+          '</ul>' +
+          '<p>Mỗi hóa đơn chỉ tạo được một phiếu nhập.</p>' +
+          '<p><b>Ngừng sử dụng / lưu trữ:</b> hóa đơn nhập nhầm có thể chuyển sang “Ngừng sử dụng” kèm lý do — vẫn giữ nguyên trong hệ thống và có thể kích hoạt lại.</p>' +
+          '<p><b>Xóa liên kết file:</b> chỉ quản trị viên, sau khi xác nhận. Hóa đơn mất liên kết tới file và chuyển sang ngừng sử dụng, nhưng <b>file PDF gốc không bao giờ bị xóa</b>.</p>' +
+          '<div class="guide-tip"><b>Mẹo:</b> với hóa đơn đầu vào của nhà cung cấp quen, hãy chọn “Liên kết nhà cung cấp” trong màn hình xem lại để xem lại toàn bộ hóa đơn của nhà cung cấp đó tại trang Nhà cung cấp.</div>';
+      }
+    },
+    {
+      id: 'san-pham', icon: 'box', title: 'Sản phẩm & Danh mục',
+      body: function () {
+        return '<ul>' +
+          '<li><b>Thêm sản phẩm:</b> bấm <kbd>Thêm sản phẩm</kbd>, nhập tên, danh mục, đơn vị tính (chai, lon, gói, kg…), giá nhập gần nhất, giá bán, tồn kho ban đầu, mức tồn tối thiểu và nhà cung cấp chính.</li>' +
+          '<li><b>Tự lọc trùng / gần trùng tên:</b> khi gõ tên, nếu trùng sản phẩm đang có (kể cả khác dấu, hoa thường, cách ghi “455 ml” / “455ml”, thêm/bớt từ phụ như “chai”, “chanh”…) hệ thống hiện gợi ý ngay bên dưới. Khi lưu, <b>tồn kho ban đầu được cộng dồn vào sản phẩm đó</b> thay vì tạo dòng trùng (giá nhập gần nhất cập nhật nếu bạn nhập, giá bán hiện tại giữ nguyên, có ghi lịch sử kho). Khác dung tích / lon-chai / hương vị / có-không đường thì <b>không gộp</b>. Muốn tạo sản phẩm mới riêng dù trùng tên, tích <b>“Vẫn tạo sản phẩm mới riêng (không gộp)”</b>.</li>' +
+          '<li><b>Sửa sản phẩm:</b> bấm <kbd>Sửa</kbd> trên dòng tương ứng. Tồn kho không sửa trực tiếp ở đây (phải thay đổi qua Nhập hàng, Bán hàng hoặc Điều chỉnh kho để có lịch sử).</li>' +
+          '<li><b>Tìm & lọc:</b> ô tìm kiếm theo tên/mã, lọc danh mục, trạng thái và tùy chọn “Chỉ SP sắp hết”. Bấm tiêu đề cột để sắp xếp.</li>' +
+          '<li><b>Ngừng kinh doanh:</b> sản phẩm ngừng bán sẽ ẩn khỏi màn hình POS nhưng toàn bộ lịch sử vẫn giữ nguyên; có thể cho kinh doanh lại bất cứ lúc nào.</li>' +
+          '<li><b>Xóa sản phẩm:</b> chỉ xóa được sản phẩm <b>chưa từng</b> phát sinh phiếu nhập hoặc hóa đơn bán. Đã có giao dịch thì dùng “Ngừng kinh doanh”.</li>' +
+          '<li><b>Danh mục:</b> bấm <kbd>Danh mục</kbd> để thêm/sửa/xóa nhóm hàng. Danh mục đang có sản phẩm sẽ không xóa được.</li>' +
+        '</ul>';
+      }
+    },
+    {
+      id: 'nhap-hang', icon: 'truck', title: 'Nhập hàng & Nhà cung cấp',
+      body: function () {
+        return '<p><b>Tạo phiếu nhập:</b></p>' +
+          '<ol>' +
+            '<li>Vào <b>Nhập hàng</b> → <kbd>Tạo phiếu nhập</kbd>. Chọn ngày nhập và nhà cung cấp (không bắt buộc).</li>' +
+            '<li>Thêm từng dòng hàng: chọn sản phẩm (đơn giá nhập tự điền theo giá nhập gần nhất, có thể sửa), nhập số lượng và đơn giá. Bấm <kbd>+ Thêm dòng</kbd> để thêm dòng khác.</li>' +
+            '<li>Nhập <b>đã thanh toán</b> nếu trả một phần; để trống nghĩa là trả đủ. Phần chênh lệch tự ghi vào <b>công nợ nhà cung cấp</b>.</li>' +
+            '<li>Bấm <kbd>Lưu phiếu nhập</kbd>. Tồn kho được cộng ngay, giá nhập gần nhất của sản phẩm được cập nhật và mọi thay đổi đều ghi vào lịch sử kho.</li>' +
+          '</ol>' +
+          '<p><b>Sửa phiếu nhập</b> (quản trị viên): hệ thống hoàn ngược toàn bộ số lượng cũ rồi áp dụng nội dung mới, điều chỉnh lại công nợ NCC và giá nhập. Không sửa được nếu hàng của phiếu đã bán (tránh tồn kho âm).</p>' +
+          '<p><b>Hủy phiếu nhập</b> (quản trị viên): bắt buộc nhập lý do. Tồn kho bị trừ lại đúng số lượng đã nhập; nếu hàng đã bán không đủ để trừ, hệ thống sẽ chặn hủy. Phiếu vẫn được giữ với trạng thái “Đã hủy”.</p>' +
+          '<p><b>Nhà cung cấp:</b> quản lý thông tin liên hệ, MST, công nợ; bấm <b>Chi tiết</b> để xem lịch sử nhập hàng và hóa đơn PDF liên quan. Nhà cung cấp đã có phiếu nhập chỉ có thể “Ngừng hợp tác”, không xóa được.</p>';
+      }
+    },
+    {
+      id: 'kho', icon: 'warehouse', title: 'Kho hàng & Lịch sử kho',
+      body: function () {
+        return '<p><b>Tab “Tồn kho hiện tại”:</b> xem tồn kho từng sản phẩm, giá trị tồn (theo giá nhập gần nhất), trạng thái Còn hàng / Sắp hết / Hết hàng. Bật “Chỉ hiện sắp hết / hết hàng” để lên kế hoạch nhập hàng.</p>' +
+          '<p><b>Điều chỉnh tồn kho</b> (quản trị viên): dùng khi kiểm kê thực tế, hàng hỏng/hết hạn hoặc phát hiện sai lệch. Bấm <kbd>Điều chỉnh</kbd>, chọn:</p>' +
+          '<ul>' +
+            '<li><b>Đặt tồn thực tế:</b> nhập con số đếm được sau kiểm kê, phần mềm tự tính chênh lệch.</li>' +
+            '<li><b>Cộng / trừ số lượng:</b> nhập số dương để cộng thêm, số âm (ví dụ <code>-2</code>) để trừ bớt.</li>' +
+          '</ul>' +
+          '<p>Lý do điều chỉnh là <b>bắt buộc</b>. Mỗi lần điều chỉnh đều ghi lại: thời gian, người thực hiện, tồn trước → tồn sau, lý do.</p>' +
+          '<p><b>Tab “Lịch sử xuất nhập kho”:</b> toàn bộ biến động kho (nhập hàng, bán hàng, hủy nhập, hủy bán hoàn kho, điều chỉnh, tồn ban đầu). Lọc theo loại biến động, khoảng ngày, từ khóa hoặc bấm “Lịch sử” trên một sản phẩm để chỉ xem đúng sản phẩm đó.</p>' +
+          '<div class="guide-tip">Nguyên tắc vàng của ' + PM.h(PM.storeName()) + ': <b>mọi thay đổi tồn kho đều phải đi qua nghiệp vụ và đều có dấu vết trong lịch sử kho</b> — không có chuyện sửa tồn kho “âm thầm”.</div>';
+      }
+    },
+    {
+      id: 'khach-hang', icon: 'user', title: 'Khách hàng & Công nợ',
+      body: function () {
+        return '<ul>' +
+          '<li>Thêm khách hàng với tên, số điện thoại, địa chỉ, ghi chú. Tìm nhanh theo tên hoặc số điện thoại.</li>' +
+          '<li><b>Công nợ</b> của khách tự tăng khi bán hàng mà khách trả thiếu (chọn khách hàng + nhập số tiền trả ít hơn tổng), và tự giảm khi khách thanh toán đủ hoặc khi hủy hóa đơn.</li>' +
+          '<li>Bấm <b>Chi tiết</b> để xem lịch sử mua hàng, tổng đã thanh toán và công nợ còn lại; bấm vào từng hóa đơn để xem lại.</li>' +
+          '<li>Khách hàng đã có hóa đơn bán không xóa được — hãy dùng “Ngừng giao dịch”.</li>' +
+        '</ul>';
+      }
+    },
+    {
+      id: 'bao-cao', icon: 'chart', title: 'Báo cáo, Lợi nhuận & Xuất Excel/PDF',
+      body: function () {
+        return '<p>Vào <b>Báo cáo – Thống kê</b> và chọn loại báo cáo ở cột bên trái:</p>' +
+          '<ul>' +
+            '<li><b>Doanh thu:</b> theo ngày hoặc theo tháng — doanh thu, tiền thu, công nợ phát sinh, kèm biểu đồ.</li>' +
+            '<li><b>Lợi nhuận ước tính</b> (chỉ quản trị viên): Doanh thu − Giá vốn hàng bán − Chi phí hoạt động.</li>' +
+            '<li><b>Bán hàng / Nhập hàng:</b> liệt kê từng hóa đơn bán, phiếu nhập trong kỳ.</li>' +
+            '<li><b>Sản phẩm bán chạy:</b> xếp hạng theo số lượng bán, doanh thu và lợi nhuận (quản trị viên).</li>' +
+            '<li><b>Tồn kho / Công nợ / Hóa đơn đầu vào:</b> số liệu hiện tại hoặc theo kỳ.</li>' +
+          '</ul>' +
+          '<p><b>Khoảng thời gian:</b> chọn nhanh Tháng này · Chọn tháng · Năm nay · Khoảng ngày tùy chọn.</p>' +
+          '<p><b>Xuất báo cáo:</b> bấm <kbd>Xuất Excel</kbd> (file .xlsx), <kbd>Xuất PDF</kbd> hoặc <kbd>CSV</kbd>. File vừa được tải về máy vừa được lưu vào kho Báo cáo của hệ thống. Nếu không tạo được .xlsx, hệ thống tự xuất CSV (mở được bằng Excel) và thông báo rõ.</p>' +
+          '<p><b>Tab “Chi phí hoạt động”:</b> ghi nhận tiền thuê mặt bằng, điện, nước, lương, vận chuyển… để tính lợi nhuận. Có thể sửa, xóa (quản trị viên) và lọc theo kỳ.</p>' +
+          '<div class="guide-tip"><b>Phân biệt rõ:</b> <i>Doanh thu</i> = tiền hàng sau giảm giá (ghi nhận khi bán); <i>Tiền thu</i> = tiền khách thực trả; <i>Lợi nhuận</i> = doanh thu − giá vốn − chi phí. Hóa đơn đã hủy không được tính vào báo cáo.</div>';
+      }
+    },
+    {
+      id: 'phan-quyen', icon: 'shield', title: 'Phân quyền: Quản trị viên & Nhân viên',
+      body: function () {
+        return '<p>Quyền truy cập được xác định theo <b>email đăng nhập</b> (khai báo trong Cài đặt):</p>' +
+          '<ul>' +
+            '<li><b>ADMIN – Quản trị viên:</b> toàn quyền. Được xóa sản phẩm/khách/nhà cung cấp, hủy phiếu nhập, hủy hóa đơn bán, điều chỉnh tồn kho, xóa liên kết file hóa đơn, sửa cài đặt, sao lưu, xem lợi nhuận, bật/tắt các tùy chọn nâng cao.</li>' +
+            '<li><b>STAFF – Nhân viên:</b> bán hàng, nhập hàng, quản lý hóa đơn PDF, thêm/sửa sản phẩm, khách hàng, nhà cung cấp, xem tồn kho, lịch sử kho, ghi chi phí, xem báo cáo (không gồm lợi nhuận). Không được xóa, hủy, điều chỉnh kho hay đổi cài đặt.</li>' +
+            '<li><b>Chưa được cấp quyền:</b> bị chặn với thông báo liên hệ quản trị viên.</li>' +
+          '</ul>' +
+          '<p>Khi danh sách email còn trống, hệ thống chạy ở <b>chế độ khởi tạo</b>: người mở web app đầu tiên có quyền quản trị để thiết lập. Hãy khai báo email quản trị ngay sau khi khởi tạo. Lưu ý: bạn không thể tự xóa email quản trị của chính mình.</p>';
+      }
+    },
+    {
+      id: 'sao-luu', icon: 'database', title: 'Sao lưu & an toàn dữ liệu',
+      body: function () {
+        return '<ul>' +
+          '<li><b>Tự động:</b> hệ thống tự tạo bản sao lưu dữ liệu hằng ngày và tự dọn bản cũ hơn 30 ngày.</li>' +
+          '<li><b>Thủ công:</b> vào <b>Cài đặt → Sao lưu ngay</b> bất cứ lúc nào (quản trị viên).</li>' +
+          '<li><b>Thông báo:</b> có thể nhập email nhận thông báo sau mỗi lần sao lưu.</li>' +
+          '<li><b>Khôi phục:</b> vào mục Cài đặt để xem thông tin bản sao lưu gần nhất. Dữ liệu được lưu có cấu trúc nên có thể khôi phục khi cần.</li>' +
+          '<li><b>An toàn dữ liệu:</b> mọi thao tác ghi đều khóa (LockService) để tránh ghi trùng khi nhiều người dùng cùng lúc; cập nhật chỉ sửa đúng ô thay đổi, không ghi đè toàn bộ dòng cũ; mọi thao tác quan trọng đều có nhật ký hoạt động.</li>' +
+        '</ul>' +
+          '<div class="guide-tip"><b>Lưu ý về file hóa đơn:</b> hệ thống tuyệt đối không xóa file PDF gốc. “Xóa liên kết” chỉ bỏ đường dẫn trong dữ liệu; file vẫn nằm nguyên trong kho lưu trữ theo tháng (HOA_DON_DAU_VAO/YYYY-MM, HOA_DON_DAU_RA/YYYY-MM).</div>';
+      }
+    },
+    {
+      id: 'cau-hoi', icon: 'info', title: 'Câu hỏi thường gặp & xử lý sự cố',
+      body: function () {
+        return '<p><b>1. Tôi không thấy nút Xóa / Hủy / Điều chỉnh kho?</b><br>Bạn đang đăng nhập bằng tài khoản Nhân viên. Hãy nhờ quản trị viên thực hiện hoặc thêm email của bạn vào danh sách quản trị trong Cài đặt.</p>' +
+          '<p><b>2. Hệ thống báo “Tồn kho không đủ”?</b><br>Sản phẩm đã hết hoặc số lượng bán vượt tồn. Hãy nhập thêm hàng, hoặc quản trị viên bật “Cho phép bán vượt tồn” và xác nhận khi bán.</p>' +
+          '<p><b>3. Không đọc được dữ liệu từ PDF hóa đơn?</b><br>Hệ thống đọc theo 2 lớp: XML gốc (nếu có) → tự đọc lớp văn bản của PDF ngay trong ứng dụng. PDF scan ảnh (không có lớp văn bản) có thể dùng OCR dự phòng nếu được cấu hình. Đã hỗ trợ các mẫu phổ biến như Bách Hóa Xanh, Lotte Mart, easyinvoice (Minh Đạt), Guardian/einvoice.vn. Nếu PDF quá mờ, bị khóa/mật khẩu hoặc file lỗi, hệ thống sẽ báo rõ lý do và vẫn cho bạn lưu file rồi nhập tay thông tin, hoặc dán/chọn file XML gốc để đọc chính xác. Phần mềm không bao giờ tự đoán số liệu.</p>' +
+          '<p><b>4. Tải file PDF lên bị báo quá dung lượng?</b><br>Quản trị viên có thể tăng giới hạn trong Cài đặt (tối đa 50MB), hoặc nén/chia nhỏ file PDF trước khi tải lên.</p>' +
+          '<p><b>5. Báo cáo xuất ra là file CSV thay vì Excel?</b><br>Trong một số trường hợp hệ thống không tạo được .xlsx, sẽ tự chuyển sang CSV (mở được trực tiếp bằng Excel) và thông báo. Bạn có thể thử lại sau.</p>' +
+          '<p><b>6. Tại sao không xóa được sản phẩm / khách hàng / nhà cung cấp?</b><br>Dữ liệu đã phát sinh giao dịch sẽ không xóa được để bảo toàn lịch sử. Hãy dùng “Ngừng kinh doanh / Ngừng giao dịch / Ngừng hợp tác”.</p>' +
+          '<p><b>7. Dữ liệu của tôi được lưu ở đâu?</b><br>Dữ liệu được lưu an toàn trên máy chủ của hệ thống (cơ sở dữ liệu + kho file PDF riêng tư). Bạn có thể xuất báo cáo Excel/PDF và tạo bản sao lưu trong mục <b>Cài đặt</b>.</p>';
+      }
+    }
+  ];
+
+  function render(view) {
+    var toc = SECTIONS.map(function (s) { return '<a href="javascript:void(0)" data-scroll="' + s.id + '">' + PM.h(s.title.split(' (')[0]) + '</a>'; }).join('');
+    var body = SECTIONS.map(function (s) {
+      return '<div class="card card-pad mb-16 guide-section" id="hd-' + s.id + '">' +
+        '<h3>' + PM.icon(s.icon, 19) + ' ' + PM.h(s.title) + '</h3>' + s.body() + '</div>';
+    }).join('');
+    view.innerHTML =
+      '<div class="card card-pad mb-16" style="background:linear-gradient(135deg,#FFF7FA 0%,#FFEAF2 100%);border-color:var(--pink)">' +
+        '<div class="flex gap-12">' +
+          '<div style="width:46px;height:46px;border-radius:15px;background:linear-gradient(135deg,#F8C8DC,#E88EAD);color:#fff;display:grid;place-items:center;flex:none;box-shadow:0 8px 18px rgba(232,142,173,.35)">' + PM.icon('book', 23) + '</div>' +
+          '<div><h3 style="font-size:17px">Hướng dẫn sử dụng ' + PM.h(PM.storeName()) + '</h3>' +
+          '<p class="small muted" style="max-width:680px;margin-top:2px">Mọi thứ bạn cần biết để vận hành cửa hàng: bán hàng, nhập hàng, quản lý hóa đơn điện tử PDF, kho, báo cáo và sao lưu. Viết ngắn gọn, dễ hiểu cho người không rành công nghệ.</p></div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="guide-toc">' + toc + '</div>' + body;
+
+    view.querySelectorAll('[data-scroll]').forEach(function (a) {
+      a.addEventListener('click', function () {
+        var el = document.getElementById('hd-' + a.getAttribute('data-scroll'));
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+  }
+
+  Pages.guide = { render: render, destroy: function () {} };
+})();
+</script>
