@@ -122,3 +122,4 @@ Toàn bộ mã nguồn `.gs` nằm trong `app/`; nếu cập nhật bản gốc,
 cp ../pink-mart/src/*.gs app/
 cp ../pink-mart/src/ui/*.html app/ui/
 ```
+# Thanhtam_quanlycuahang
