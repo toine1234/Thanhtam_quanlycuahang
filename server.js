@@ -41,12 +41,11 @@ const WITH_DEMO = process.env.PINKMART_DEMO === '1';
 const AUTO_SEED = process.env.PINKMART_NO_AUTOSEED !== '1' && MODE !== 'project';
 const READ_ONLY = process.env.READ_ONLY === '1';
 
-// Các action chỉ đọc (được phép khi READ_ONLY=1)
-const READ_ONLY_ALLOWED = new Set([
-  'bootstrap','dashboard.stats','categories.list','products.list','products.get','suppliers.list','suppliers.get',
-  'customers.list','customers.get','purchases.list','purchases.get','sales.list','sales.get','sales.receipt',
-  'inventory.list','inventory.movements','invoices.list','invoices.get','reports.run','reports.export',
-  'expenses.list','settings.get','ui.pages','health'
+// Khi PUBLIC_EDIT=1 (web public ai cũng chỉnh sửa được), chỉ chặn các action nguy hiểm.
+// Mặc định (không đặt PUBLIC_EDIT): khóa ghi như trước (READ_ONLY=1) để chỉ xem.
+const PUBLIC_EDIT = process.env.PUBLIC_EDIT === '1';
+const BLOCKED_IN_PUBLIC = new Set([
+  'settings.save','setup.reset','setup.initialize','backup.run','admin.reset'
 ]);
 
 // Phải đặt biến môi trường emulator TRƯỚC khi nạp firebase-admin
@@ -76,8 +75,12 @@ function initFirebaseApp() {
   if (MODE === 'project') {
     const keyPath = process.env.GOOGLE_APPLICATION_CREDENTIALS;
     const inline = process.env.FIREBASE_SERVICE_ACCOUNT_JSON;
+    const inlineB64 = process.env.FIREBASE_SERVICE_ACCOUNT_BASE64;
     if (inline) {
       opts.credential = admin.credential.cert(JSON.parse(inline));
+    } else if (inlineB64) {
+      const json = Buffer.from(inlineB64, 'base64').toString('utf8');
+      opts.credential = admin.credential.cert(JSON.parse(json));
     } else if (keyPath) {
       if (!fs.existsSync(keyPath)) throw new Error('Không tìm thấy file service account: ' + keyPath);
       opts.credential = admin.credential.cert(JSON.parse(fs.readFileSync(keyPath, 'utf8')));
@@ -197,9 +200,22 @@ async function main() {
         const headerEmail = String(req.headers['x-pm-email'] || '').trim();
         runtime.email = headerEmail || DEFAULT_EMAIL;
 
-        if (READ_ONLY && !READ_ONLY_ALLOWED.has(action)) {
-          sendJson(res, 403, { ok: false, error: { code: 'READ_ONLY', message: 'Trang web đang ở chế độ chỉ xem. Không thể thay đổi dữ liệu.' } });
-          return;
+        const readOnlyAllowed = new Set([
+          'bootstrap','dashboard.stats','categories.list','products.list','products.get','suppliers.list','suppliers.get',
+          'customers.list','customers.get','purchases.list','purchases.get','sales.list','sales.get','sales.receipt',
+          'inventory.list','inventory.movements','invoices.list','invoices.get','invoices.extract','reports.run','reports.export',
+          'expenses.list','settings.get','ui.pages','health'
+        ]);
+        if (PUBLIC_EDIT) {
+          if (BLOCKED_IN_PUBLIC.has(action)) {
+            sendJson(res, 403, { ok: false, error: { code: 'FORBIDDEN', message: 'Chức năng này bị khóa trên bản web công khai.' } });
+            return;
+          }
+        } else if (READ_ONLY) {
+          if (!readOnlyAllowed.has(action)) {
+            sendJson(res, 403, { ok: false, error: { code: 'READ_ONLY', message: 'Trang web đang ở chế độ chỉ xem. Không thể thay đổi dữ liệu.' } });
+            return;
+          }
         }
 
         await store.flush();
@@ -240,6 +256,8 @@ async function main() {
     console.log('• Firestore: ' + (process.env.FIRESTORE_EMULATOR_HOST || '(thật)') +
       ' | Storage: ' + (process.env.FIREBASE_STORAGE_EMULATOR_HOST || '(thật)'));
     console.log('• User mặc định: ' + DEFAULT_EMAIL + ' (đổi vai trò qua header X-PM-Email khi gọi /api)');
+    if (PUBLIC_EDIT) console.log('• PUBLIC_EDIT=1: ai có link cũng có thể chỉnh sửa (đã chặn action nguy hiểm).');
+    else if (READ_ONLY) console.log('• READ_ONLY=1: web đang ở chế độ chỉ xem.');
   });
 }
 

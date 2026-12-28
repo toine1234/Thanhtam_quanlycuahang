@@ -70,8 +70,9 @@ git commit -m "Thanh Tam web"
    - `FILE_STORAGE` = `firestore`
    - `FIREBASE_PROJECT_ID` = `<your-project-id>`
    - `FIREBASE_SERVICE_ACCOUNT_JSON` = *(dán toàn bộ nội dung file service-account JSON trên 1 dòng)*
-   - `READ_ONLY` = `1`
-   - `PINKMART_NO_AUTOSEED` = `1` *(không bắt buộc nữa: ở chế độ `project` server đã tự tắt khởi tạo tự động, nhưng cứ thêm cho chắc)*
+   - `READ_ONLY` = `1` (chỉ xem) **hoặc** `PUBLIC_EDIT` = `1` (ai có link cũng chỉnh sửa được)
+   - `PINKMART_NO_AUTOSEED` = `1`
+   - `EMAIL` = `tranthuythanhtruc2003@gmail.com` (email quản trị mặc định)
 5. Deploy. Render sẽ cấp URL public dạng `https://...onrender.com`.
 
 ### Lưu ý Render free
